@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">本地音乐</string>
+
+    <!-- 覆盖 Media3 默认的通知渠道名 -->
+    <string name="default_notification_channel_name">正在播放</string>
+
+    <!-- 底部标签 -->
+    <string name="tab_library">资料库</string>
+    <string name="tab_search">搜索</string>
+
+    <!-- 搜索 -->
+    <string name="search_title">搜索</string>
+    <string name="search_hint">歌曲、艺人、歌单、文件夹</string>
+    <string name="search_recent">最近搜索</string>
+    <string name="search_clear">清除</string>
+    <string name="search_no_result">没有找到“%1$s”</string>
+    <string name="search_no_result_hint">可以试试歌名、艺人、全拼或拼音首字母，比如 zjl</string>
+    <string name="search_show_all">显示全部（%d）</string>
+
+    <!-- 资料库 -->
+    <string name="library_title">资料库</string>
+    <string name="category_songs">歌曲</string>
+    <string name="category_playlists">歌单</string>
+    <string name="category_artists">艺人</string>
+    <string name="category_folders">文件夹</string>
+    <string name="recently_added">最近添加</string>
+    <string name="settings">设置</string>
+
+    <!-- 列表 -->
+    <string name="play">播放</string>
+    <string name="shuffle">随机播放</string>
+    <plurals name="song_count">
+        <item quantity="other">%d 首歌曲</item>
+    </plurals>
+    <string name="unknown_artist">未知艺人</string>
+    <string name="unknown_album">未知专辑</string>
+    <string name="unknown_folder">未知文件夹</string>
+    <string name="root_folder">根目录</string>
+    <string name="internal_storage">内部存储</string>
+
+    <!-- 空状态与扫描 -->
+    <string name="scanning">正在扫描音乐…</string>
+    <string name="empty_title">没有找到音乐</string>
+    <string name="empty_message">把歌曲拷贝到手机的 Music 或 Download 文件夹，然后重新扫描。</string>
+    <string name="rescan">重新扫描</string>
+    <string name="empty_list">这里还没有歌曲</string>
+
+    <!-- 权限 -->
+    <string name="permission_title">访问你的音乐</string>
+    <string name="permission_message">本地音乐需要读取手机上的音频文件，才能找到并播放你的歌曲。歌曲只在手机本地读取，不会上传。</string>
+    <string name="permission_grant">授予权限</string>
+    <string name="permission_open_settings">去设置开启</string>
+    <string name="permission_denied_hint">权限已被拒绝，请在系统设置中允许“音乐和音频”权限。</string>
+
+    <!-- 播放 -->
+    <string name="now_playing">正在播放</string>
+    <string name="not_playing">未在播放</string>
+    <string name="error_cannot_play">无法播放：%1$s</string>
+    <string name="action_play">播放</string>
+    <string name="action_pause">暂停</string>
+    <string name="action_next">下一首</string>
+    <string name="action_previous">上一首</string>
+    <string name="action_repeat">循环</string>
+    <string name="action_shuffle">随机</string>
+    <string name="action_close">关闭</string>
+
+    <!-- 设置 -->
+    <string name="settings_section_library">资料库</string>
+    <string name="settings_song_total">共 %d 首</string>
+    <string name="settings_rescan_footer">刚拷进手机的歌曲如果没有出现，可以手动重新扫描。</string>
+    <string name="settings_section_scan">扫描</string>
+    <string name="settings_min_duration">忽略短于</string>
+    <string name="settings_min_duration_footer">太短的音频通常是提示音或录音，会被忽略。</string>
+    <string name="settings_seconds">%d 秒</string>
+    <string name="settings_no_limit">不限</string>
+    <string name="settings_section_background">后台播放</string>
+    <string name="settings_battery">电池优化</string>
+    <string name="settings_battery_ignored">已不限制</string>
+    <string name="settings_battery_restricted">去设置</string>
+    <string name="settings_battery_footer">部分手机（如小米、华为、OPPO）会在后台结束播放。建议把本应用的电池优化设为“不限制”。</string>
+    <string name="settings_section_about">关于</string>
+    <string name="settings_version">版本</string>
+    <string name="settings_check_update">检查更新</string>
+    <string name="settings_project_page">项目主页（GitHub）</string>
+    <string name="update_checking">正在检查…</string>
+    <string name="update_up_to_date">已是最新版本</string>
+    <string name="update_available_short">新版本 %1$s</string>
+    <string name="update_check_failed">检查失败，请稍后再试</string>
+    <string name="update_not_configured">未设置更新地址</string>
+
+    <!-- 更新弹窗 -->
+    <string name="update_title">发现新版本 %1$s</string>
+    <string name="update_current">当前版本 %1$s · 安装包 %2$s</string>
+    <string name="update_no_notes">修复问题，改进体验。</string>
+    <string name="update_now">立即更新</string>
+    <string name="update_later">稍后</string>
+    <string name="update_skip">跳过这个版本</string>
+    <string name="update_downloading">正在下载 %1$d%%</string>
+    <string name="update_downloading_unknown">正在下载…</string>
+    <string name="update_install">安装</string>
+    <string name="update_install_hint">首次安装需要允许“安装未知应用”，允许后回来再点一次“安装”。</string>
+    <string name="update_download_failed">下载失败，可以重试，或者在浏览器里下载。</string>
+    <string name="update_retry">重试</string>
+    <string name="update_open_browser">在浏览器中下载</string>
+
+    <!-- 外观 -->
+    <string name="settings_section_appearance">外观</string>
+    <string name="settings_accent">主题色</string>
+    <string name="settings_theme_mode">深色模式</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
+    <string name="accent_pink">粉红</string>
+    <string name="accent_red">红色</string>
+    <string name="accent_orange">橙色</string>
+    <string name="accent_green">绿色</string>
+    <string name="accent_teal">青色</string>
+    <string name="accent_blue">蓝色</string>
+    <string name="accent_indigo">靛蓝</string>
+    <string name="accent_purple">紫色</string>
+
+    <!-- 歌单 -->
+    <string name="new_playlist">新建歌单…</string>
+    <string name="new_playlist_title">新建歌单</string>
+    <string name="playlist_name_hint">歌单名称</string>
+    <string name="create">创建</string>
+    <string name="cancel">取消</string>
+    <string name="done">完成</string>
+    <string name="save">保存</string>
+    <string name="rename_playlist">重命名歌单</string>
+    <string name="delete_playlist">删除歌单</string>
+    <string name="delete_playlist_confirm">删除歌单“%1$s”？歌单里的歌曲不会从手机上删除。</string>
+    <string name="delete">删除</string>
+    <string name="edit_playlist">编辑</string>
+    <string name="edit_playlist_hint">拖动右侧把手调整顺序，点击左侧红色按钮移除</string>
+    <string name="add_songs">添加歌曲</string>
+    <string name="add_songs_done">完成（%d）</string>
+    <string name="playlists_empty_title">还没有歌单</string>
+    <string name="playlists_empty_message">新建一个歌单，把喜欢的歌曲按自己的方式归类。</string>
+    <string name="playlist_empty_title">歌单是空的</string>
+    <string name="playlist_empty_message">长按任意歌曲选择“添加到歌单”，或者点下面的按钮挑选歌曲。</string>
+    <string name="toast_added_to_playlist">已添加 %1$d 首到“%2$s”</string>
+    <string name="toast_already_in_playlist">这些歌曲已经在“%1$s”里了</string>
+    <string name="toast_removed_from_playlist">已从歌单移除 %d 首</string>
+
+    <!-- 长按菜单 -->
+    <string name="action_play_next">下一首播放</string>
+    <string name="action_add_to_playlist">添加到歌单…</string>
+    <string name="action_song_info">歌曲信息</string>
+    <string name="action_select">多选</string>
+    <string name="action_delete_from_device">从手机删除</string>
+    <string name="action_remove_from_playlist">从歌单移除</string>
+    <string name="toast_play_next">将在下一首播放</string>
+    <string name="toast_play_next_count">%d 首将在接下来播放</string>
+    <string name="toast_deleted">已从手机删除 %d 首</string>
+    <string name="delete_confirm_title">从手机删除？</string>
+    <string name="delete_confirm_message">将永久删除 %d 首歌曲的文件，无法恢复。</string>
+
+    <!-- 多选 -->
+    <string name="selected_count">已选择 %d 首</string>
+    <string name="select_all">全选</string>
+    <string name="deselect_all">全不选</string>
+    <string name="select_songs_title">选择歌曲</string>
+
+    <!-- 歌曲信息 -->
+    <string name="info_title">标题</string>
+    <string name="info_artist">艺人</string>
+    <string name="info_album">专辑</string>
+    <string name="info_duration">时长</string>
+    <string name="info_format">格式</string>
+    <string name="info_size">大小</string>
+    <string name="info_date_added">添加时间</string>
+    <string name="info_location">文件位置</string>
+</resources>

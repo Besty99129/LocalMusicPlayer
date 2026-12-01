@@ -1,0 +1,127 @@
+package com.example.music.ui.navigation
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.music.ui.common.LocalBottomBarPadding
+import com.example.music.ui.common.LocalNowPlaying
+import com.example.music.ui.common.NowPlayingInfo
+import com.example.music.ui.player.MiniPlayer
+import com.example.music.ui.player.MiniPlayerHeight
+import com.example.music.ui.player.NowPlayingSheet
+import com.example.music.ui.player.PlayerViewModel
+import com.example.music.ui.theme.AppTheme
+import com.example.music.ui.update.UpdateDialogHost
+import com.example.music.ui.update.UpdateViewModel
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+
+private val MiniPlayerGap = 8.dp
+
+/**
+ * App 的外层框架：
+ * - 内容区：各标签的导航图
+ * - 底部：迷你播放条（有歌曲时）+ 毛玻璃标签栏，进入任何子页面都在
+ * - 最上层：全屏播放页
+ */
+@Composable
+fun AppScaffold(
+    playerViewModel: PlayerViewModel = hiltViewModel(),
+    updateViewModel: UpdateViewModel = hiltViewModel(),
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val hazeState = remember { HazeState() }
+    val state by playerViewModel.state.collectAsStateWithLifecycle()
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+
+    val current = state.current
+    val nowPlaying = remember(current?.id, state.isPlaying) { NowPlayingInfo(current?.id, state.isPlaying) }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomPadding = TabBarHeight + navBottom + if (current != null) MiniPlayerHeight + MiniPlayerGap * 2 else 0.dp
+
+    CompositionLocalProvider(
+        LocalBottomBarPadding provides bottomPadding,
+        LocalNowPlaying provides nowPlaying,
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(AppTheme.colors.background),
+        ) {
+            AppNavHost(
+                navController = navController,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .haze(hazeState),
+            )
+
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+            ) {
+                AnimatedVisibility(
+                    visible = current != null,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                ) {
+                    if (current != null) {
+                        MiniPlayer(
+                            song = current,
+                            isPlaying = state.isPlaying,
+                            hazeState = hazeState,
+                            onOpen = { showNowPlaying = true },
+                            onTogglePlay = playerViewModel::togglePlayPause,
+                            onNext = playerViewModel::next,
+                            modifier = Modifier.padding(horizontal = MiniPlayerGap, vertical = MiniPlayerGap),
+                        )
+                    }
+                }
+                GlassTabBar(
+                    hazeState = hazeState,
+                    isSelected = { it.isSelected(backStackEntry?.destination) },
+                    onSelect = { navController.navigateToTab(it) },
+                )
+            }
+
+            NowPlayingSheet(
+                visible = showNowPlaying && current != null,
+                state = state,
+                viewModel = playerViewModel,
+                onDismiss = { showNowPlaying = false },
+            )
+
+            UpdateDialogHost(updateViewModel)
+        }
+    }
+
+    // 打开 App 时检查一次新版本（12 小时内只查一次）
+    LaunchedEffect(Unit) { updateViewModel.autoCheck() }
+}

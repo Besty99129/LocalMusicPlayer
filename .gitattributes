@@ -1,0 +1,11 @@
+# 统一换行符，避免 Windows 提交后 Linux 上的 gradlew 无法运行
+* text=auto
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+*.jar binary
+*.ttf binary
+*.png binary
+*.jks binary
