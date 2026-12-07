@@ -334,3 +334,41 @@ enum class TopLevelDestination(val route: Any, val label: String, val icon: Imag
 - 最近搜索保存在 DataStore，最多 10 条，可单条删除或全部清除
 - 搜索标签下的艺人、文件夹、歌单详情复用资料库里的页面：两套路由的属性名相同，ViewModel 按名字读取参数（`RouteArgs`）
 - 网易云音乐：官方目前不允许个人开发者在自己的 App 里调用接口，暂不接入，详见 `docs/netease-integration.md`
+
+---
+
+## 13. 0.4.0：无损适配、歌词与 Android 交互（2026-12-07）
+
+### 13.1 界面显示修复
+- 底部标签栏：内容高度改为 60dp，底部再留 `max(系统导航栏 inset, 8dp)`，解决全面屏手势条遮住"资料库 / 搜索"文字的问题；列表底部留白同步使用同一个值（`ui/common/Insets.kt`）
+- 歌曲列表：显示 A–Z 索引条时，歌曲行右侧固定留 22dp，正在播放图标不再和索引字母重叠
+- 播放页：封面尺寸按可用高度计算（`maxHeight - 278dp`，再受宽度限制），小屏 / 横屏可以纵向滚动；页面底部额外留 8dp，页码圆点不会被手势条压住
+- 播放页背景：封面模糊后再加 52% → 86% 的黑色渐变，浅色封面上的白色标题、状态栏图标也保持可读
+- 播放页顶栏、歌词页、迷你播放条统一使用 `statusBarsPadding` / `navigationBarsPadding`
+
+### 13.2 音乐源文件适配（FLAC / MP3）
+- `metadata/MediaTagReader`：直接解析 FLAC 的 Vorbis Comment（TITLE / ARTIST / ALBUM / LYRICS / UNSYNCEDLYRICS）和 PICTURE 块；解析 MP3 ID3v2.3 / 2.4 的 TIT2、TPE1、TALB、USLT、APIC
+- `metadata/EmbeddedArtwork`：MediaStore 的 `loadThumbnail` 取不到封面时，直接读 FLAC PICTURE / MP3 APIC，再退到专辑封面
+- `core/util/FileNameMetadata`：未写标签的文件按文件名拆艺人和歌名；支持"歌手 - 歌名"、"歌名-歌手"、去掉 `(母带)` `(臻品母带)` `(2)` 等后缀、去掉 `01.` 序号；用曲库里已知艺人辅助判断顺序
+- 扫描器先读完所有行，再用已知艺人集合解析文件名；MediaStore 的 `<unknown>` / "未知" 视为缺失
+- 没有封面时，`ArtworkImage` 用歌曲 ID 生成低饱和度渐变 + 歌名首字占位，替换原来的灰色音符
+
+### 13.3 歌词
+- `lyrics/Lyrics` + `lyrics/LrcParser`：支持 `[mm:ss]`、`[mm:ss.xx]`、`[mm:ss:xx]`、`[h:mm:ss.xx]`、一行多个时间标签、`[offset:]`、纯文本歌词；`Lyrics.indexAt` 二分查找当前行，同一时间点的原文 / 翻译一起高亮
+- `lyrics/LyricsRepository`：查找顺序为同名 `.lrc`（UTF-8 / UTF-16 / GBK 自动识别）→ 内嵌歌词；按歌曲 ID 做 LRU 缓存，支持强制重新加载
+- `ui/player/NowPlayingScreen`：封面页与歌词页放在 `HorizontalPager` 里，封面**向左滑**进入歌词；歌词页向右滑或按返回键回到封面，封面按返回键关闭播放页
+- 歌词页：当前行白色加粗、自动滚动到中间；点击任意行 seek 到对应时间；顶部 / 底部渐隐；没有歌词显示 `暂无歌词` 和重新加载按钮
+- 封面页点击右上角歌词图标也可以直接切换，不依赖手势
+
+### 13.4 Android 交互统一
+- `ui/components/Modifiers.kt`：`pressHighlight` / `bounceClick` 改为 Material 水波纹，去掉整行变灰、按压缩放和每次点击震动（长按仍保留触感）
+- 播放页去掉 iOS 的下拉手柄、下拉关闭、封面"呼吸"缩放和弹簧动画；进入 / 退出改为淡入 + 轻微位移
+- 进度条改为 Material 3 `Slider`（带可拖动滑块），替换 iOS 的细线拖动变粗
+- 上一首 / 下一首图标改用 Material 的 `SkipPrevious` / `SkipNext`；返回键改用 Material 返回箭头，去掉 iOS 的 `ArrowBackIos` 和上一页标题
+- 页面切换去掉 iOS 的整页视差，改为 Material 的淡入淡出 + 1/12 宽度平移；标签切换仍是淡入淡出
+- 返回：`BackHandler` + `android:enableOnBackInvokedCallback="true"`，全面屏边缘返回可用；播放页内再按一次返回会先回到封面
+
+### 13.5 版本管理
+- 开发在独立分支 `feature/android-ui-lyrics-v0.4.0` 上完成，改动前基线为 `main` 的 `7de8150`（标签 `v0.3.0`）
+- 提交按“扫描与标签”“歌词”“界面与交互”“文档”拆分，方便单独 revert
+- 发布标签 `v0.4.0`；回滚方法见 `README.md` 的"版本管理与回滚"
