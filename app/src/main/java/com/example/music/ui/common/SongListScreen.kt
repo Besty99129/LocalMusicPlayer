@@ -207,6 +207,8 @@ fun SongListScreen(
                                     selected = selection?.let { song.id in it },
                                     onClick = { onRowClick(index, song) },
                                     onLongClick = { onRowLongClick(song) },
+                                    // 右侧有 A–Z 索引条，给正在播放图标留出空间
+                                    modifier = Modifier.padding(end = 22.dp),
                                 )
                             }
                         }

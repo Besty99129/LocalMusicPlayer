@@ -1,6 +1,7 @@
 package com.example.music.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -23,7 +24,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,11 +46,11 @@ import com.example.music.ui.theme.glass
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 
-val NavBarHeight: Dp = 44.dp
+val NavBarHeight: Dp = 56.dp
 
 /**
- * iOS 大标题页面：列表顶部是 34sp 的大标题，往上滑时大标题滚走，
- * 顶栏出现居中的小标题并变成毛玻璃。
+ * 大标题列表页：顶部是 34sp 的大标题，往上滑时大标题滚走，
+ * 顶栏出现小标题并变成毛玻璃（Material 3 的 large top app bar 行为）。
  *
  * @param overlay 叠加在列表上的内容，例如右侧的 A–Z 索引条
  */
@@ -130,7 +131,11 @@ private fun TopNavBar(
     actions: @Composable RowScope.() -> Unit,
 ) {
     val colors = AppTheme.colors
-    val titleAlpha by animateFloatAsState(if (collapsed || titleAlwaysVisible) 1f else 0f, label = "navTitle")
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (collapsed || titleAlwaysVisible) 1f else 0f,
+        animationSpec = tween(150),
+        label = "navTitle",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -151,25 +156,17 @@ private fun TopNavBar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .bounceClick(pressedScale = 0.94f, haptic = false, onClick = onBack)
-                    .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                    .bounceClick(haptic = false, onClick = onBack)
+                    .padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
-                    contentDescription = null,
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = backLabel,
                     tint = colors.accent,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(24.dp),
                 )
-                if (backLabel != null) {
-                    Text(
-                        text = backLabel,
-                        style = AppTheme.typography.body,
-                        color = colors.accent,
-                        maxLines = 1,
-                        modifier = Modifier.widthIn(max = 110.dp),
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
         Text(
