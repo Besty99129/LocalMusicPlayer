@@ -8,11 +8,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -32,6 +29,8 @@ import androidx.navigation.compose.rememberNavController
 import com.example.music.ui.common.LocalBottomBarPadding
 import com.example.music.ui.common.LocalNowPlaying
 import com.example.music.ui.common.NowPlayingInfo
+import com.example.music.ui.common.TabBarContentHeight
+import com.example.music.ui.common.tabBarBottomInset
 import com.example.music.ui.player.MiniPlayer
 import com.example.music.ui.player.MiniPlayerHeight
 import com.example.music.ui.player.NowPlayingSheet
@@ -63,8 +62,9 @@ fun AppScaffold(
 
     val current = state.current
     val nowPlaying = remember(current?.id, state.isPlaying) { NowPlayingInfo(current?.id, state.isPlaying) }
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = TabBarHeight + navBottom + if (current != null) MiniPlayerHeight + MiniPlayerGap * 2 else 0.dp
+    val bottomInset = tabBarBottomInset()
+    val bottomPadding = TabBarContentHeight + bottomInset +
+        if (current != null) MiniPlayerHeight + MiniPlayerGap * 2 else 0.dp
 
     CompositionLocalProvider(
         LocalBottomBarPadding provides bottomPadding,

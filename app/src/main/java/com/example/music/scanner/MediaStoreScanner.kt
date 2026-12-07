@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.MediaStore
 import com.example.music.R
 import com.example.music.core.model.Song
+import com.example.music.core.util.FileNameMetadata
 import com.example.music.core.util.SortKeys
 import com.example.music.core.util.TextRepair
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -83,42 +84,101 @@ class MediaStoreScanner @Inject constructor(
         val unknownFolder = context.getString(R.string.unknown_folder)
         val rootFolder = context.getString(R.string.root_folder)
 
-        val songs = ArrayList<Song>(c.count)
+        // 先读出所有行，再统一解析文件名。这样可以用“整个曲库里已知的艺人”来判断
+        // “传奇-李健”这种没有空格、顺序还不一定的命名。
+        val rows = ArrayList<RawRow>(c.count)
         while (c.moveToNext()) {
-            val id = c.getLong(idCol)
-            val fileName = c.getStringOrNull(nameCol).orEmpty()
-            val title = TextRepair.repair(c.getStringOrNull(titleCol))
-                ?: fileName.substringBeforeLast('.').ifEmpty { fileName }
-            val artist = TextRepair.repair(c.getStringOrNull(artistCol)) ?: unknownArtist
-            val album = TextRepair.repair(c.getStringOrNull(albumCol)) ?: unknownAlbum
-
-            val folderPath = c.getStringOrNull(dataCol)?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
-                ?: (if (relCol >= 0) c.getStringOrNull(relCol)?.trimEnd('/') else null)?.takeIf { it.isNotEmpty() }
-                ?: unknownFolder
-            val folderName = folderPath.substringAfterLast('/').ifEmpty { rootFolder }
-
-            val prev = previous[id]
-            songs += Song(
-                id = id,
-                uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString(),
-                title = title,
-                artist = artist,
-                album = album,
+            rows += RawRow(
+                id = c.getLong(idCol),
+                fileName = c.getStringOrNull(nameCol).orEmpty(),
+                title = c.getStringOrNull(titleCol),
+                artist = c.getStringOrNull(artistCol),
+                album = c.getStringOrNull(albumCol),
                 albumId = c.getLong(albumIdCol),
                 durationMs = c.getLong(durationCol),
-                folderPath = folderPath,
-                folderName = folderName,
-                fileName = fileName,
+                data = c.getStringOrNull(dataCol),
+                relativePath = if (relCol >= 0) c.getStringOrNull(relCol) else null,
                 mimeType = c.getStringOrNull(mimeCol).orEmpty(),
                 size = c.getLong(sizeCol),
                 dateAdded = c.getLong(dateCol),
+            )
+        }
+
+        val knownArtists = buildSet {
+            rows.forEach { row -> cleanText(row.artist)?.takeUnless { it == unknownArtist }?.let(::add) }
+            previous.values.forEach { song -> song.artist.takeUnless { it == unknownArtist }?.let(::add) }
+        }
+
+        return rows.map { row ->
+            val parsed = FileNameMetadata.parse(row.fileName, knownArtists)
+            val rawTitle = cleanText(row.title)
+            val rawArtist = cleanText(row.artist)?.takeUnless { it == unknownArtist }
+            val baseName = FileNameMetadata.cleanBase(row.fileName)
+            val titleLooksLikeFileName = rawTitle == null ||
+                rawTitle == baseName ||
+                rawTitle == row.fileName ||
+                rawTitle == row.fileName.substringBeforeLast('.')
+
+            // 没有艺人标签时（尤其是未写标签的 FLAC），按文件名拆出艺人和歌名
+            val useParsedName = rawArtist == null && parsed.artist != null &&
+                (titleLooksLikeFileName || rawTitle?.contains(" - ") == true || rawTitle?.contains('-') == true)
+            val title = when {
+                useParsedName -> parsed.title
+                // 有艺人标签、但标题仍是文件名：也能从文件名里去掉艺人
+                titleLooksLikeFileName && rawArtist != null && rawArtist == parsed.artist -> parsed.title
+                else -> rawTitle ?: parsed.title
+            }.ifBlank { row.fileName.substringBeforeLast('.').ifBlank { row.fileName } }
+            val artist = when {
+                useParsedName -> parsed.artist
+                else -> rawArtist ?: parsed.artist
+            } ?: unknownArtist
+            val album = cleanText(row.album) ?: unknownAlbum
+
+            val folderPath = row.data?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
+                ?: row.relativePath?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+                ?: unknownFolder
+            val folderName = folderPath.substringAfterLast('/').ifEmpty { rootFolder }
+
+            val prev = previous[row.id]
+            Song(
+                id = row.id,
+                uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, row.id).toString(),
+                title = title,
+                artist = artist,
+                album = album,
+                albumId = row.albumId,
+                durationMs = row.durationMs,
+                folderPath = folderPath,
+                folderName = folderName,
+                fileName = row.fileName,
+                mimeType = row.mimeType,
+                size = row.size,
+                dateAdded = row.dateAdded,
                 titleSortKey = prev?.takeIf { it.title == title }?.titleSortKey ?: SortKeys.of(title),
                 artistSortKey = prev?.takeIf { it.artist == artist }?.artistSortKey ?: SortKeys.of(artist),
                 folderSortKey = prev?.takeIf { it.folderName == folderName }?.folderSortKey ?: SortKeys.of(folderName),
             )
         }
-        return songs
     }
+
+    /** 媒体库里常见的“没有标签”占位值 */
+    private fun cleanText(raw: String?): String? =
+        TextRepair.repair(raw)?.takeUnless { it == "未知" || it.equals("unknown", ignoreCase = true) }
+
+    private data class RawRow(
+        val id: Long,
+        val fileName: String,
+        val title: String?,
+        val artist: String?,
+        val album: String?,
+        val albumId: Long,
+        val durationMs: Long,
+        val data: String?,
+        val relativePath: String?,
+        val mimeType: String,
+        val size: Long,
+        val dateAdded: Long,
+    )
 
     private fun collectionUri(): Uri =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

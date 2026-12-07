@@ -64,6 +64,15 @@
     <string name="action_repeat">循环</string>
     <string name="action_shuffle">随机</string>
     <string name="action_close">关闭</string>
+    <string name="action_back">返回</string>
+    <string name="action_show_lyrics">显示歌词</string>
+    <string name="action_show_cover">返回封面</string>
+
+    <!-- 歌词 -->
+    <string name="lyrics">歌词</string>
+    <string name="lyrics_empty_title">暂无歌词</string>
+    <string name="lyrics_empty_hint">这首歌没有内嵌歌词，也没有找到同名的 .lrc 文件。把 LRC 文件放到歌曲所在文件夹后，可以点“重新加载”。</string>
+    <string name="lyrics_reload">重新加载</string>
 
     <!-- 设置 -->
     <string name="settings_section_library">资料库</string>

@@ -48,7 +48,12 @@ fun PlaylistRow(
         onClick = onClick,
         onLongClick = onLongClick,
         leading = {
-            ArtworkImage(artwork = playlist.artwork, shape = RoundedCornerShape(6.dp), modifier = Modifier.size(56.dp))
+            ArtworkImage(
+                artwork = playlist.artwork,
+                shape = RoundedCornerShape(6.dp),
+                placeholderText = playlist.name,
+                modifier = Modifier.size(56.dp),
+            )
         },
         trailing = { Chevron() },
         showDivider = showDivider,

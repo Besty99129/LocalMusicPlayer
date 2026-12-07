@@ -198,7 +198,12 @@ private fun PlaylistPickRow(playlist: Playlist, showDivider: Boolean, onClick: (
         subtitle = pluralStringResource(R.plurals.song_count, playlist.songCount, playlist.songCount),
         onClick = onClick,
         leading = {
-            ArtworkImage(artwork = playlist.artwork, shape = RoundedCornerShape(6.dp), modifier = Modifier.size(44.dp))
+            ArtworkImage(
+                artwork = playlist.artwork,
+                shape = RoundedCornerShape(6.dp),
+                placeholderText = playlist.name,
+                modifier = Modifier.size(44.dp),
+            )
         },
         showDivider = showDivider,
         minHeight = 60.dp,
@@ -230,7 +235,12 @@ internal fun SongSheetHeader(song: Song) {
             .fillMaxWidth()
             .padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
     ) {
-        ArtworkImage(artwork = song.artwork, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(52.dp))
+        ArtworkImage(
+            artwork = song.artwork,
+            shape = RoundedCornerShape(8.dp),
+            placeholderText = song.title,
+            modifier = Modifier.size(52.dp),
+        )
         Column(
             Modifier
                 .weight(1f)

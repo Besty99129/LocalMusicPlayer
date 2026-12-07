@@ -4,49 +4,68 @@ import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -56,31 +75,33 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.music.R
-import com.example.music.core.model.Artwork
 import com.example.music.core.model.PlaybackState
 import com.example.music.core.model.RepeatMode
+import com.example.music.core.model.Song
+import com.example.music.lyrics.LyricLine
+import com.example.music.lyrics.Lyrics
 import com.example.music.ui.components.ArtworkImage
-import com.example.music.ui.components.bounceClick
 import com.example.music.ui.theme.AppTheme
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
-/** 全屏播放页的弹出/收起容器：从底部滑出，下拉或按返回键收起。 */
+/**
+ * 全屏播放页。切换使用 Material 的淡入 + 轻微上移，不再有 iOS 的下拉关闭手柄。
+ * 向左滑动封面进入歌词页；在歌词页按返回键先回到封面。
+ */
 @Composable
 fun NowPlayingSheet(
     visible: Boolean,
@@ -90,8 +111,8 @@ fun NowPlayingSheet(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(spring(dampingRatio = 0.9f, stiffness = 380f)) { it },
-        exit = slideOutVertically(tween(300)) { it },
+        enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 12 },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 12 },
     ) {
         NowPlayingScreen(state = state, viewModel = viewModel, onDismiss = onDismiss)
     }
@@ -104,125 +125,510 @@ private fun NowPlayingScreen(
     onDismiss: () -> Unit,
 ) {
     val song = state.current ?: return
+    val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val dragOffset = remember { Animatable(0f) }
-    val dismissThresholdPx = with(density) { 140.dp.toPx() }
+    val lyricsState by viewModel.lyrics.collectAsStateWithLifecycle()
 
-    BackHandler(onBack = onDismiss)
+    BackHandler {
+        if (pagerState.currentPage == 1) {
+            scope.launch { pagerState.animateScrollToPage(0) }
+        } else {
+            onDismiss()
+        }
+    }
     LightSystemBarIcons()
 
-    val cornerRadius by animateDpAsState(if (dragOffset.value > 0f) 28.dp else 0.dp, label = "sheetCorner")
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .offset { IntOffset(0, dragOffset.value.roundToInt()) }
-            .clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragEnd = {
-                        scope.launch {
-                            if (dragOffset.value > dismissThresholdPx) onDismiss() else dragOffset.animateTo(0f, spring())
-                        }
-                    },
-                    onDragCancel = { scope.launch { dragOffset.animateTo(0f, spring()) } },
-                ) { change, dragAmount ->
-                    change.consume()
-                    scope.launch { dragOffset.snapTo((dragOffset.value + dragAmount).coerceAtLeast(0f)) }
-                }
-            },
-    ) {
-        BlurredArtworkBackground(song.artwork)
+    Box(Modifier.fillMaxSize()) {
+        BlurredArtworkBackground(song)
 
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
+            Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 28.dp),
+                .padding(bottom = 8.dp),
         ) {
-            Grabber(onClick = onDismiss)
-            Spacer(Modifier.weight(1f))
-            BreathingArtwork(artwork = song.artwork, isPlaying = state.isPlaying)
-            Spacer(Modifier.weight(1f))
+            PlayerTopBar(
+                song = song,
+                page = pagerState.currentPage,
+                onBack = {
+                    if (pagerState.currentPage == 1) scope.launch { pagerState.animateScrollToPage(0) } else onDismiss()
+                },
+                onToggleLyrics = {
+                    scope.launch {
+                        pagerState.animateScrollToPage(if (pagerState.currentPage == 0) 1 else 0)
+                    }
+                },
+            )
 
-            Column(Modifier.fillMaxWidth()) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                beyondViewportPageCount = 1,
+            ) { page ->
+                if (page == 0) {
+                    CoverPage(
+                        song = song,
+                        state = state,
+                        viewModel = viewModel,
+                        pagerState = pagerState,
+                    )
+                } else {
+                    LyricsPage(
+                        state = state,
+                        lyricsState = lyricsState,
+                        viewModel = viewModel,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerTopBar(
+    song: Song,
+    page: Int,
+    onBack: () -> Unit,
+    onToggleLyrics: () -> Unit,
+) {
+    val accent = AppTheme.colors.accent
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .padding(horizontal = 4.dp),
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
+                tint = Color.White,
+            )
+        }
+        Column(
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp),
+        ) {
+            Text(
+                text = stringResource(if (page == 0) R.string.now_playing else R.string.lyrics),
+                style = AppTheme.typography.caption,
+                color = Color.White.copy(alpha = 0.6f),
+                maxLines = 1,
+            )
+            Text(
+                text = song.title,
+                style = AppTheme.typography.subhead,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onToggleLyrics, modifier = Modifier.size(48.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.Lyrics,
+                contentDescription = stringResource(
+                    if (page == 0) R.string.action_show_lyrics else R.string.action_show_cover,
+                ),
+                tint = if (page == 1) accent else Color.White,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoverPage(
+    song: Song,
+    state: PlaybackState,
+    viewModel: PlayerViewModel,
+    pagerState: PagerState,
+) {
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val horizontalPadding = 28.dp
+        val maxArtwork = (maxWidth - horizontalPadding * 2).coerceAtLeast(80.dp)
+        // 高度不够时先缩封面，保证小屏 / 横屏也不会把控制按钮挤出屏幕
+        val artworkSize = (maxHeight - 278.dp).coerceIn(112.dp, maxArtwork)
+        val shape = RoundedCornerShape(18.dp)
+        val scrollState = rememberScrollState()
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .heightIn(min = maxHeight)
+                .padding(horizontal = horizontalPadding, vertical = 8.dp),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                ArtworkImage(
+                    artwork = song.artwork,
+                    shape = shape,
+                    placeholderText = song.title,
+                    placeholderIconColor = Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .size(artworkSize)
+                        .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black),
+                )
+                Spacer(Modifier.height(16.dp))
                 Text(
                     text = song.title,
-                    style = AppTheme.typography.title3,
+                    style = AppTheme.typography.title2,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = song.artist,
-                    style = AppTheme.typography.title3.copy(fontWeight = AppTheme.typography.body.fontWeight),
-                    color = Color.White.copy(alpha = 0.6f),
+                    style = AppTheme.typography.body,
+                    color = Color.White.copy(alpha = 0.62f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(20.dp))
-            ProgressSlider(
-                positionMs = state.positionMs,
-                durationMs = state.durationMs,
-                onSeek = viewModel::seekTo,
-            )
 
-            Spacer(Modifier.weight(0.6f))
-            Row(
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                ControlButton(Icons.Rounded.FastRewind, stringResource(R.string.action_previous), 46.dp, viewModel::previous)
-                ControlButton(
-                    icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    description = stringResource(if (state.isPlaying) R.string.action_pause else R.string.action_play),
-                    size = 64.dp,
-                    onClick = viewModel::togglePlayPause,
+                ProgressSlider(
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    onSeek = viewModel::seekTo,
                 )
-                ControlButton(Icons.Rounded.FastForward, stringResource(R.string.action_next), 46.dp, viewModel::next)
-            }
-            Spacer(Modifier.weight(0.6f))
-
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 20.dp),
-            ) {
-                ModeToggle(
-                    icon = Icons.Rounded.Shuffle,
-                    description = stringResource(R.string.action_shuffle),
-                    active = state.shuffle,
-                    onClick = viewModel::toggleShuffle,
-                )
-                ModeToggle(
-                    icon = if (state.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    description = stringResource(R.string.action_repeat),
-                    active = state.repeatMode != RepeatMode.OFF,
-                    onClick = viewModel::cycleRepeatMode,
+                Spacer(Modifier.height(4.dp))
+                TransportControls(state = state, viewModel = viewModel)
+                Spacer(Modifier.height(4.dp))
+                PageIndicator(
+                    pagerState = pagerState,
+                    onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
                 )
             }
         }
     }
 }
 
-/** 背景：当前封面放大后重度模糊再压暗，形成随歌曲变化的流动色彩（需要 Android 12+）。 */
 @Composable
-private fun BlurredArtworkBackground(artwork: Artwork) {
+private fun TransportControls(state: PlaybackState, viewModel: PlayerViewModel) {
+    val accent = AppTheme.colors.accent
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ModeButton(
+            icon = Icons.Rounded.Shuffle,
+            description = stringResource(R.string.action_shuffle),
+            active = state.shuffle,
+            onClick = viewModel::toggleShuffle,
+        )
+        TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), viewModel::previous)
+        FilledIconButton(
+            onClick = viewModel::togglePlayPause,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = accent,
+                contentColor = Color.White,
+            ),
+            modifier = Modifier.size(72.dp),
+        ) {
+            Icon(
+                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = stringResource(if (state.isPlaying) R.string.action_pause else R.string.action_play),
+                modifier = Modifier.size(34.dp),
+            )
+        }
+        TransportButton(Icons.Rounded.SkipNext, stringResource(R.string.action_next), viewModel::next)
+        ModeButton(
+            icon = if (state.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+            description = stringResource(R.string.action_repeat),
+            active = state.repeatMode != RepeatMode.OFF,
+            onClick = viewModel::cycleRepeatMode,
+        )
+    }
+}
+
+@Composable
+private fun TransportButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(56.dp)) {
+        Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(32.dp))
+    }
+}
+
+@Composable
+private fun ModeButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (active) AppTheme.colors.accent else Color.White.copy(alpha = 0.55f),
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+@Composable
+private fun PageIndicator(pagerState: PagerState, onSelect: (Int) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        repeat(2) { index ->
+            val selected = pagerState.currentPage == index
+            val width by animateDpAsState(if (selected) 18.dp else 6.dp, tween(200), label = "dotWidth")
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(width = width, height = 6.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.35f)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsPage(
+    state: PlaybackState,
+    lyricsState: LyricsUiState,
+    viewModel: PlayerViewModel,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            when (lyricsState) {
+                LyricsUiState.Loading -> CircularProgressIndicator(
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                LyricsUiState.None -> NoLyrics(
+                    onReload = viewModel::reloadLyrics,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                is LyricsUiState.Ready -> SyncedLyrics(
+                    lyrics = lyricsState.lyrics,
+                    positionMs = state.positionMs,
+                    onSeek = viewModel::seekTo,
+                )
+            }
+            EdgeFade(alignTop = true)
+            EdgeFade(alignTop = false)
+        }
+        CompactTransport(state = state, viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun SyncedLyrics(
+    lyrics: Lyrics,
+    positionMs: Long,
+    onSeek: (Long) -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val currentTime = lyrics.currentTimestamp(positionMs)
+    val currentIndex = lyrics.indexAt(positionMs)
+    var userScrolling by remember { mutableStateOf(false) }
+
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> userScrolling = true
+                is DragInteraction.Stop, is DragInteraction.Cancel -> userScrolling = false
+            }
+        }
+    }
+    LaunchedEffect(currentIndex, userScrolling) {
+        if (currentIndex >= 0 && !userScrolling) {
+            listState.animateScrollToItem(currentIndex)
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val verticalPadding = if (lyrics.synced) {
+            (maxHeight / 2 - 24.dp).coerceAtLeast(24.dp)
+        } else {
+            24.dp
+        }
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(horizontal = 32.dp, vertical = verticalPadding),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            itemsIndexed(lyrics.lines, key = { index, _ -> index }) { _, line ->
+                LyricRow(
+                    line = line,
+                    isCurrent = line.timeMs != null && line.timeMs == currentTime,
+                    clickable = line.timeMs != null,
+                    onClick = { line.timeMs?.let(onSeek) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricRow(
+    line: LyricLine,
+    isCurrent: Boolean,
+    clickable: Boolean,
+    onClick: () -> Unit,
+) {
+    val color by animateColorAsState(
+        targetValue = if (isCurrent) Color.White else Color.White.copy(alpha = 0.42f),
+        animationSpec = tween(180),
+        label = "lyricColor",
+    )
+    val size by animateFloatAsState(
+        targetValue = if (isCurrent) 19f else 15f,
+        animationSpec = tween(180),
+        label = "lyricSize",
+    )
+    Text(
+        text = line.text,
+        color = color,
+        fontSize = size.sp,
+        lineHeight = (size * 1.45f).sp,
+        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (clickable) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun NoLyrics(onReload: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.padding(horizontal = 40.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Lyrics,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.5f),
+            modifier = Modifier.size(44.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.lyrics_empty_title),
+            style = AppTheme.typography.title3,
+            color = Color.White.copy(alpha = 0.9f),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.lyrics_empty_hint),
+            style = AppTheme.typography.footnote,
+            color = Color.White.copy(alpha = 0.5f),
+            textAlign = TextAlign.Center,
+        )
+        TextButton(onClick = onReload) {
+            Text(stringResource(R.string.lyrics_reload), color = AppTheme.colors.accent)
+        }
+    }
+}
+
+@Composable
+private fun CompactTransport(state: PlaybackState, viewModel: PlayerViewModel) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 6.dp),
+    ) {
+        ProgressSlider(
+            positionMs = state.positionMs,
+            durationMs = state.durationMs,
+            onSeek = viewModel::seekTo,
+        )
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            IconButton(onClick = viewModel::previous, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            Spacer(Modifier.size(20.dp))
+            FilledIconButton(
+                onClick = viewModel::togglePlayPause,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = AppTheme.colors.accent,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier.size(56.dp),
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(if (state.isPlaying) R.string.action_pause else R.string.action_play),
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+            Spacer(Modifier.size(20.dp))
+            IconButton(onClick = viewModel::next, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.SkipNext, stringResource(R.string.action_next), tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.EdgeFade(alignTop: Boolean) {
+    val brush = if (alignTop) {
+        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent))
+    } else {
+        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)))
+    }
+    Box(
+        Modifier
+            .align(if (alignTop) Alignment.TopCenter else Alignment.BottomCenter)
+            .fillMaxWidth()
+            .height(48.dp)
+            .background(brush),
+    )
+}
+
+/** 背景：当前封面放大后重度模糊再压暗；没有封面时用歌曲生成的深色渐变。 */
+@Composable
+private fun BlurredArtworkBackground(song: Song) {
     val context = LocalContext.current
+    val base = remember(song.id) {
+        Color.hsv(((song.id * 37) % 360).toFloat(), 0.32f, 0.2f)
+    }
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF2A2A2E)),
+            .background(Brush.verticalGradient(listOf(base, Color(0xFF101012)))),
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val request = remember(artwork) {
-                ImageRequest.Builder(context).data(artwork).size(160).crossfade(600).build()
+            val request = remember(song.artwork) {
+                ImageRequest.Builder(context).data(song.artwork).size(160).crossfade(300).build()
             }
             AsyncImage(
                 model = request,
@@ -231,89 +637,25 @@ private fun BlurredArtworkBackground(artwork: Artwork) {
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = 1.6f
-                        scaleY = 1.6f
+                        scaleX = 1.5f
+                        scaleY = 1.5f
+                        alpha = 0.85f
                     }
-                    .blur(80.dp, BlurredEdgeTreatment.Unbounded),
+                    .blur(72.dp, BlurredEdgeTreatment.Unbounded),
             )
         }
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.5f)))),
-        )
-    }
-}
-
-/** 封面：播放时放大并加深阴影，暂停时缩小（iOS 音乐的标志性动效）。 */
-@Composable
-private fun BreathingArtwork(artwork: Artwork, isPlaying: Boolean) {
-    val scale by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0.78f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow),
-        label = "artworkScale",
-    )
-    val shape = RoundedCornerShape(12.dp)
-    ArtworkImage(
-        artwork = artwork,
-        shape = shape,
-        placeholderIconColor = Color.White.copy(alpha = 0.5f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .shadow(if (isPlaying) 32.dp else 12.dp, shape, ambientColor = Color.Black, spotColor = Color.Black),
-    )
-}
-
-@Composable
-private fun Grabber(onClick: () -> Unit) {
-    Box(
-        Modifier
-            .padding(top = 10.dp, bottom = 4.dp)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(8.dp),
-    ) {
-        Box(
-            Modifier
-                .size(width = 38.dp, height = 5.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.45f)),
-        )
-    }
-}
-
-@Composable
-private fun ControlButton(icon: ImageVector, description: String, size: Dp, onClick: () -> Unit) {
-    Icon(
-        imageVector = icon,
-        contentDescription = description,
-        tint = Color.White,
-        modifier = Modifier
-            .bounceClick(pressedScale = 0.8f, onClick = onClick)
-            .padding(8.dp)
-            .size(size),
-    )
-}
-
-@Composable
-private fun ModeToggle(icon: ImageVector, description: String, active: Boolean, onClick: () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .bounceClick(onClick = onClick)
-            .size(40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) Color.White.copy(alpha = 0.25f) else Color.Transparent),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = if (active) Color.White else Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.size(22.dp),
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.52f),
+                            Color.Black.copy(alpha = 0.64f),
+                            Color.Black.copy(alpha = 0.86f),
+                        ),
+                    ),
+                ),
         )
     }
 }

@@ -9,11 +9,12 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
 import com.example.music.core.model.Artwork
+import com.example.music.metadata.EmbeddedArtwork
 
 /**
  * 读取封面。界面（Coil）和通知栏/锁屏（Media3）共用这一套逻辑。
- * - Android 10+：读取歌曲文件的缩略图（包含内嵌封面），失败再读专辑封面
- * - Android 9 及以下：读取专辑封面
+ * 顺序：系统缩略图（Android 10+，通常就是内嵌封面）→ 文件里的内嵌封面 → 专辑封面。
+ * 用户的 FLAC 有的大文件 MediaStore 取不到缩略图，这里直接读 FLAC 的 PICTURE 块兜底。
  */
 object ArtworkLoader {
 
@@ -24,12 +25,13 @@ object ArtworkLoader {
     private val ALBUM_ART_BASE: Uri = Uri.parse("content://media/external/audio/albumart")
 
     fun load(context: Context, artwork: Artwork, sizePx: Int): Bitmap? {
+        val songUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, artwork.songId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val songUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, artwork.songId)
             runCatching {
-                return context.contentResolver.loadThumbnail(songUri, Size(sizePx, sizePx), null)
-            }
+                context.contentResolver.loadThumbnail(songUri, Size(sizePx, sizePx), null)
+            }.getOrNull()?.let { return it }
         }
+        runCatching { EmbeddedArtwork.load(context, songUri, sizePx) }.getOrNull()?.let { return it }
         return runCatching { loadAlbumArt(context, artwork.albumId, sizePx) }.getOrNull()
     }
 
