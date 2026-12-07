@@ -85,6 +85,7 @@ fun SongRow(
         ArtworkImage(
             artwork = song.artwork,
             shape = RoundedCornerShape(6.dp),
+            placeholderText = song.title,
             modifier = Modifier
                 .padding(start = RowStart)
                 .size(ArtworkSize),

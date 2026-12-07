@@ -128,6 +128,7 @@ private fun RecentlyAdded(songs: List<Song>, onPlay: (Int) -> Unit, onLongPress:
                     ArtworkImage(
                         artwork = song.artwork,
                         shape = RoundedCornerShape(8.dp),
+                        placeholderText = song.title,
                         modifier = Modifier.size(RecentCardWidth),
                     )
                     Spacer(Modifier.height(6.dp))

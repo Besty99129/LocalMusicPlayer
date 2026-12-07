@@ -83,7 +83,12 @@ fun ArtistRow(artist: Artist, showDivider: Boolean, onClick: () -> Unit) {
         subtitle = pluralStringResource(R.plurals.song_count, artist.songCount, artist.songCount),
         onClick = onClick,
         leading = {
-            ArtworkImage(artwork = artist.artwork, shape = CircleShape, modifier = Modifier.size(48.dp))
+            ArtworkImage(
+                artwork = artist.artwork,
+                shape = CircleShape,
+                placeholderText = artist.name,
+                modifier = Modifier.size(48.dp),
+            )
         },
         trailing = { Chevron() },
         showDivider = showDivider,
