@@ -46,7 +46,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -90,11 +89,24 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.music.R
 import com.example.music.core.model.PlaybackState
-import com.example.music.core.model.RepeatMode
 import com.example.music.core.model.Song
 import com.example.music.lyrics.LyricLine
 import com.example.music.lyrics.Lyrics
 import com.example.music.ui.components.ArtworkImage
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.example.music.core.model.PlayMode
+import com.example.music.ui.components.pressHighlight
 import com.example.music.ui.theme.AppTheme
 import kotlinx.coroutines.launch
 
@@ -128,6 +140,7 @@ private fun NowPlayingScreen(
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val lyricsState by viewModel.lyrics.collectAsStateWithLifecycle()
+    var showQueue by rememberSaveable { mutableStateOf(false) }
 
     BackHandler {
         if (pagerState.currentPage == 1) {
@@ -174,6 +187,7 @@ private fun NowPlayingScreen(
                         state = state,
                         viewModel = viewModel,
                         pagerState = pagerState,
+                        onOpenQueue = { showQueue = true },
                     )
                 } else {
                     LyricsPage(
@@ -184,6 +198,16 @@ private fun NowPlayingScreen(
                 }
             }
         }
+
+        QueuePanel(
+            visible = showQueue,
+            state = state,
+            onSelect = { index ->
+                viewModel.playAt(index)
+                if (!state.isPlaying) viewModel.togglePlayPause()
+            },
+            onDismiss = { showQueue = false },
+        )
     }
 }
 
@@ -247,6 +271,7 @@ private fun CoverPage(
     state: PlaybackState,
     viewModel: PlayerViewModel,
     pagerState: PagerState,
+    onOpenQueue: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -304,7 +329,11 @@ private fun CoverPage(
                     onSeek = viewModel::seekTo,
                 )
                 Spacer(Modifier.height(4.dp))
-                TransportControls(state = state, viewModel = viewModel)
+                TransportControls(
+                    state = state,
+                    viewModel = viewModel,
+                    onOpenQueue = onOpenQueue,
+                )
                 Spacer(Modifier.height(4.dp))
                 PageIndicator(
                     pagerState = pagerState,
@@ -316,19 +345,18 @@ private fun CoverPage(
 }
 
 @Composable
-private fun TransportControls(state: PlaybackState, viewModel: PlayerViewModel) {
+private fun TransportControls(
+    state: PlaybackState,
+    viewModel: PlayerViewModel,
+    onOpenQueue: () -> Unit,
+) {
     val accent = AppTheme.colors.accent
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        ModeButton(
-            icon = Icons.Rounded.Shuffle,
-            description = stringResource(R.string.action_shuffle),
-            active = state.shuffle,
-            onClick = viewModel::toggleShuffle,
-        )
+        PlayModeButton(mode = state.playMode, onSelect = viewModel::setPlayMode)
         TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), viewModel::previous)
         FilledIconButton(
             onClick = viewModel::togglePlayPause,
@@ -346,11 +374,141 @@ private fun TransportControls(state: PlaybackState, viewModel: PlayerViewModel) 
         }
         TransportButton(Icons.Rounded.SkipNext, stringResource(R.string.action_next), viewModel::next)
         ModeButton(
-            icon = if (state.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-            description = stringResource(R.string.action_repeat),
-            active = state.repeatMode != RepeatMode.OFF,
-            onClick = viewModel::cycleRepeatMode,
+            icon = QueueMusicIcon,
+            description = stringResource(R.string.action_queue),
+            active = false,
+            onClick = onOpenQueue,
         )
+    }
+}
+
+private val QueueMusicIcon: androidx.compose.ui.graphics.vector.ImageVector
+    get() = Icons.AutoMirrored.Rounded.QueueMusic
+
+/** 播放模式图标：顺序 / 随机 / 单曲循环 */
+private fun PlayMode.icon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
+    PlayMode.SEQUENTIAL -> Icons.AutoMirrored.Rounded.PlaylistPlay
+    PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+    PlayMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
+}
+
+@Composable
+private fun PlayMode.label(): String = stringResource(
+    when (this) {
+        PlayMode.SEQUENTIAL -> R.string.play_mode_sequential
+        PlayMode.SHUFFLE -> R.string.play_mode_shuffle
+        PlayMode.REPEAT_ONE -> R.string.play_mode_repeat_one
+    },
+)
+
+/**
+ * 左下角的播放模式按钮。点一下在按钮正上方弹出紧凑菜单（不遮挡中间播放键），
+ * 选一项、点外部或按返回键都会收起。
+ */
+@Composable
+private fun PlayModeButton(mode: PlayMode, onSelect: (PlayMode) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+            Icon(
+                imageVector = mode.icon(),
+                contentDescription = stringResource(R.string.action_play_mode) + "：" + mode.label(),
+                tint = if (mode == PlayMode.SEQUENTIAL) Color.White.copy(alpha = 0.75f) else AppTheme.colors.accent,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        if (expanded) {
+            PlayModeMenu(
+                current = mode,
+                onDismiss = { expanded = false },
+                onSelect = {
+                    expanded = false
+                    if (it != mode) onSelect(it)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayModeMenu(
+    current: PlayMode,
+    onDismiss: () -> Unit,
+    onSelect: (PlayMode) -> Unit,
+) {
+    val colors = AppTheme.colors
+    val density = LocalDensity.current
+    val menuWidth = 176.dp
+    val menuHeight = 156.dp
+    val shape = RoundedCornerShape(14.dp)
+    val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
+
+    Popup(
+        alignment = Alignment.TopStart,
+        offset = IntOffset(
+            with(density) { (-6).dp.roundToPx() },
+            with(density) { -menuHeight.roundToPx() - 8.dp.roundToPx() },
+        ),
+        properties = PopupProperties(focusable = true),
+        onDismissRequest = onDismiss,
+    ) {
+        AnimatedVisibility(
+            visibleState = visibleState,
+            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.9f, animationSpec = tween(170)),
+            exit = fadeOut(tween(120)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(menuWidth)
+                    .clip(shape)
+                    .background(colors.card.copy(alpha = 0.98f))
+                    .border(0.5.dp, colors.separator.copy(alpha = 0.7f), shape)
+                    .padding(vertical = 6.dp),
+            ) {
+                PlayMode.entries.forEach { entry ->
+                    PlayModeRow(
+                        mode = entry,
+                        selected = entry == current,
+                        onClick = { onSelect(entry) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayModeRow(mode: PlayMode, selected: Boolean, onClick: () -> Unit) {
+    val colors = AppTheme.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .pressHighlight(onClick = onClick)
+            .padding(horizontal = 14.dp),
+    ) {
+        Icon(
+            imageVector = mode.icon(),
+            contentDescription = null,
+            tint = if (selected) colors.accent else colors.secondaryLabel,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = mode.label(),
+            style = AppTheme.typography.subhead,
+            color = if (selected) colors.accent else colors.label,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

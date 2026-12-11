@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.music.core.model.PlayMode
 import com.example.music.core.model.PlaybackState
 import com.example.music.core.model.RepeatMode
 import com.example.music.core.model.Song
@@ -141,6 +142,36 @@ class PlayerController @Inject constructor(
 
     fun toggleShuffle() = command { mc -> mc.shuffleModeEnabled = !mc.shuffleModeEnabled }
 
+    /**
+     * 三种播放模式互斥切换。
+     * 顺序 = 不随机、不循环（播完最后一首停）；随机 = 随机 + 整轮循环；
+     * 单曲循环 = 不动顺序，只循环当前这一首。
+     */
+    fun setPlayMode(mode: PlayMode) = command { mc ->
+        when (mode) {
+            PlayMode.SEQUENTIAL -> {
+                mc.shuffleModeEnabled = false
+                mc.repeatMode = Player.REPEAT_MODE_OFF
+            }
+            PlayMode.SHUFFLE -> {
+                mc.shuffleModeEnabled = true
+                mc.repeatMode = Player.REPEAT_MODE_ALL
+            }
+            PlayMode.REPEAT_ONE -> {
+                mc.shuffleModeEnabled = false
+                mc.repeatMode = Player.REPEAT_MODE_ONE
+            }
+        }
+    }
+
+    /** 跳到队列里的第 index 首并播放（队列面板里点某一首） */
+    fun playAt(index: Int) = command { mc ->
+        if (index !in 0 until mc.mediaItemCount) return@command
+        mc.seekToDefaultPosition(index)
+        if (mc.playbackState == Player.STATE_IDLE) mc.prepare()
+        mc.play()
+    }
+
     /** 插到当前歌曲后面；没有在播放时直接开始播放这些歌 */
     fun playNext(songs: List<Song>) = command { mc ->
         if (songs.isEmpty()) return@command
@@ -226,6 +257,11 @@ class PlayerController @Inject constructor(
             index = player.currentMediaItemIndex,
             repeatMode = playerRepeatModeToModel(player.repeatMode),
             shuffle = player.shuffleModeEnabled,
+            playMode = when {
+                player.repeatMode == Player.REPEAT_MODE_ONE -> PlayMode.REPEAT_ONE
+                player.shuffleModeEnabled -> PlayMode.SHUFFLE
+                else -> PlayMode.SEQUENTIAL
+            },
         )
     }
 

@@ -2,6 +2,7 @@ package com.example.music.ui.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.music.core.model.PlayMode
 import com.example.music.core.model.PlaybackState
 import com.example.music.lyrics.LyricsRepository
 import com.example.music.playback.PlayerController
@@ -61,4 +62,6 @@ class PlayerViewModel @Inject constructor(
     fun seekTo(positionMs: Long) = player.seekTo(positionMs)
     fun cycleRepeatMode() = player.cycleRepeatMode()
     fun toggleShuffle() = player.toggleShuffle()
+    fun setPlayMode(mode: PlayMode) = player.setPlayMode(mode)
+    fun playAt(index: Int) = player.playAt(index)
 }
