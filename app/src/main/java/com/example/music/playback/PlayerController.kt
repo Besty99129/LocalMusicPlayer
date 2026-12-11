@@ -96,6 +96,7 @@ class PlayerController @Inject constructor(
         if (songs.isEmpty()) return@command
         setQueue(songs)
         mc.setMediaItems(songs.map { it.toMediaItem() }, startIndex.coerceIn(songs.indices), 0L)
+        ensureListLoop(mc)
         mc.prepare()
         mc.play()
     }
@@ -105,8 +106,14 @@ class PlayerController @Inject constructor(
         setQueue(songs)
         mc.shuffleModeEnabled = true
         mc.setMediaItems(songs.map { it.toMediaItem() }, songs.indices.random(), 0L)
+        ensureListLoop(mc)
         mc.prepare()
         mc.play()
+    }
+
+    /** 播到队列最后一首后回到第一首接着放，顺序和随机都一样 */
+    private fun ensureListLoop(mc: MediaController) {
+        if (mc.repeatMode == Player.REPEAT_MODE_OFF) mc.repeatMode = Player.REPEAT_MODE_ALL
     }
 
     fun togglePlayPause() = command { mc ->
@@ -135,7 +142,7 @@ class PlayerController @Inject constructor(
         val next = when (playerRepeatModeToModel(mc.repeatMode)) {
             RepeatMode.OFF -> RepeatMode.ALL
             RepeatMode.ALL -> RepeatMode.ONE
-            RepeatMode.ONE -> RepeatMode.OFF
+            RepeatMode.ONE -> RepeatMode.ALL
         }
         mc.repeatMode = next.toPlayerRepeatMode()
     }
@@ -144,14 +151,14 @@ class PlayerController @Inject constructor(
 
     /**
      * 三种播放模式互斥切换。
-     * 顺序 = 不随机、不循环（播完最后一首停）；随机 = 随机 + 整轮循环；
-     * 单曲循环 = 不动顺序，只循环当前这一首。
+     * 顺序 = 不随机、按列表循环（播到最后一首继续从第一首放）；
+     * 随机 = 随机 + 整轮循环；单曲循环 = 不动顺序，只循环当前这一首。
      */
     fun setPlayMode(mode: PlayMode) = command { mc ->
         when (mode) {
             PlayMode.SEQUENTIAL -> {
                 mc.shuffleModeEnabled = false
-                mc.repeatMode = Player.REPEAT_MODE_OFF
+                mc.repeatMode = Player.REPEAT_MODE_ALL
             }
             PlayMode.SHUFFLE -> {
                 mc.shuffleModeEnabled = true
@@ -223,6 +230,7 @@ class PlayerController @Inject constructor(
         setQueue(songs)
         mc.repeatMode = saved.repeatMode.toPlayerRepeatMode()
         mc.shuffleModeEnabled = saved.shuffle
+        ensureListLoop(mc)
         if (index >= 0) {
             mc.setMediaItems(songs.map { it.toMediaItem() }, index, saved.positionMs)
         } else {
