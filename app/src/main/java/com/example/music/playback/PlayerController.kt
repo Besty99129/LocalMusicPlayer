@@ -60,8 +60,25 @@ class PlayerController @Inject constructor(
                 scope.launch { syncQueueFromPlayer(player) }
             }
             if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) updateTicker(player)
+            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) recoverFromEnded(player)
             publish(player)
         }
+    }
+
+    /**
+     * 兜底：正常情况 ExoPlayer 自己会按 repeat 模式循环，
+     * 但个别机型/音频焦点被打断后播到末尾就停在 ENDED，这里手动接上。
+     * 单曲循环回本首，其余回队列第一首。
+     */
+    private fun recoverFromEnded(player: Player) {
+        if (player.playbackState != Player.STATE_ENDED || player.mediaItemCount == 0) return
+        val target = if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+            player.currentMediaItemIndex
+        } else {
+            0
+        }
+        player.seekToDefaultPosition(target.coerceIn(0, player.mediaItemCount - 1))
+        player.play()
     }
 
     fun connect() {
@@ -122,7 +139,10 @@ class PlayerController @Inject constructor(
         } else {
             when (mc.playbackState) {
                 Player.STATE_IDLE -> mc.prepare()
-                Player.STATE_ENDED -> mc.seekToDefaultPosition(0)
+                // 单曲循环停在末尾时重放本首，其他模式从队列第一首开始
+                Player.STATE_ENDED -> mc.seekToDefaultPosition(
+                    if (mc.repeatMode == Player.REPEAT_MODE_ONE) mc.currentMediaItemIndex else 0,
+                )
             }
             mc.play()
         }

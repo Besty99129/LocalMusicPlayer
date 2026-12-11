@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -93,6 +94,12 @@ import com.example.music.core.model.Song
 import com.example.music.lyrics.LyricLine
 import com.example.music.lyrics.Lyrics
 import com.example.music.ui.components.ArtworkImage
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.border
@@ -601,6 +608,9 @@ private fun LyricsPage(
     }
 }
 
+private const val LyricScrollDurationMs = 520
+private const val LyricResumeDelayMs = 4_000L
+
 @Composable
 private fun SyncedLyrics(
     lyrics: Lyrics,
@@ -608,22 +618,32 @@ private fun SyncedLyrics(
     onSeek: (Long) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val currentTime = lyrics.currentTimestamp(positionMs)
     val currentIndex = lyrics.indexAt(positionMs)
-    var userScrolling by remember { mutableStateOf(false) }
+    // 手动滑歌词时暂停跟随，松手后再缓 4 秒回到当前行
+    var autoScroll by remember { mutableStateOf(true) }
+    var resumeJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { interaction ->
             when (interaction) {
-                is DragInteraction.Start -> userScrolling = true
-                is DragInteraction.Stop, is DragInteraction.Cancel -> userScrolling = false
+                is DragInteraction.Start -> {
+                    resumeJob?.cancel()
+                    autoScroll = false
+                }
+                is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                    resumeJob?.cancel()
+                    resumeJob = scope.launch {
+                        delay(LyricResumeDelayMs)
+                        autoScroll = true
+                    }
+                }
             }
         }
     }
-    LaunchedEffect(currentIndex, userScrolling) {
-        if (currentIndex >= 0 && !userScrolling) {
-            listState.animateScrollToItem(currentIndex)
-        }
+    LaunchedEffect(currentIndex, autoScroll) {
+        if (autoScroll && currentIndex >= 0) listState.smoothScrollToItem(currentIndex)
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -638,15 +658,85 @@ private fun SyncedLyrics(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            itemsIndexed(lyrics.lines, key = { index, _ -> index }) { _, line ->
+            itemsIndexed(lyrics.lines, key = { index, _ -> index }) { index, line ->
                 LyricRow(
                     line = line,
                     isCurrent = line.timeMs != null && line.timeMs == currentTime,
+                    distance = if (currentIndex >= 0) abs(index - currentIndex) else 0,
                     clickable = line.timeMs != null,
                     onClick = { line.timeMs?.let(onSeek) },
                 )
             }
         }
+        // 正在翻歌词时给一个"回到当前"的小提示
+        AnimatedVisibility(
+            visible = !autoScroll,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable {
+                        resumeJob?.cancel()
+                        autoScroll = true
+                        if (currentIndex >= 0) {
+                            scope.launch { listState.smoothScrollToItem(currentIndex) }
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = stringResource(R.string.lyrics_back_to_current),
+                    style = AppTheme.typography.footnote,
+                    color = Color.White.copy(alpha = 0.9f),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 平滑滚到某一行：目标不在屏幕上就先按半屏分段滚过去，最后一段缓动收尾。
+ * 直接用 animateScrollToItem 长距离跳会很生硬，这里自己控制节奏和缓动曲线。
+ */
+private suspend fun LazyListState.smoothScrollToItem(index: Int) {
+    repeat(10) {
+        val info = layoutInfo
+        val target = info.visibleItemsInfo.firstOrNull { it.index == index }
+        if (target != null) {
+            val anchor = info.viewportStartOffset + info.beforeContentPadding
+            val delta = target.offset - anchor
+            if (abs(delta) <= 1) return
+            animateScrollBy(
+                delta.toFloat(),
+                tween(LyricScrollDurationMs, easing = FastOutSlowInEasing),
+            )
+            return
+        }
+        val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+        val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+        val direction = when {
+            index > last -> 1
+            index < first -> -1
+            else -> return
+        }
+        animateScrollBy(
+            direction * info.viewportSize.height * 0.8f,
+            tween(LyricScrollDurationMs / 2, easing = FastOutSlowInEasing),
+        )
     }
 }
 
@@ -654,17 +744,25 @@ private fun SyncedLyrics(
 private fun LyricRow(
     line: LyricLine,
     isCurrent: Boolean,
+    distance: Int,
     clickable: Boolean,
     onClick: () -> Unit,
 ) {
+    // 离当前行越远越淡，视线自然落在中间那一句上
+    val targetAlpha = when {
+        isCurrent -> 1f
+        distance <= 1 -> 0.62f
+        distance <= 3 -> 0.42f
+        else -> 0.26f
+    }
     val color by animateColorAsState(
-        targetValue = if (isCurrent) Color.White else Color.White.copy(alpha = 0.42f),
-        animationSpec = tween(180),
+        targetValue = Color.White.copy(alpha = targetAlpha),
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
         label = "lyricColor",
     )
     val size by animateFloatAsState(
         targetValue = if (isCurrent) 19f else 15f,
-        animationSpec = tween(180),
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "lyricSize",
     )
     Text(

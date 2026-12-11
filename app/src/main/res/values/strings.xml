@@ -189,4 +189,5 @@
     <string name="info_size">大小</string>
     <string name="info_date_added">添加时间</string>
     <string name="info_location">文件位置</string>
+    <string name="lyrics_back_to_current">回到当前</string>
 </resources>
