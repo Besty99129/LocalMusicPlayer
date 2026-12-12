@@ -83,6 +83,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -166,15 +167,12 @@ private fun NowPlayingScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(bottom = 8.dp),
+                .navigationBarsPadding(),
         ) {
             PlayerTopBar(
                 song = song,
                 page = pagerState.currentPage,
-                onBack = {
-                    if (pagerState.currentPage == 1) scope.launch { pagerState.animateScrollToPage(0) } else onDismiss()
-                },
+                onBack = onDismiss,
                 onToggleLyrics = {
                     scope.launch {
                         pagerState.animateScrollToPage(if (pagerState.currentPage == 0) 1 else 0)
@@ -182,6 +180,8 @@ private fun NowPlayingScreen(
                 },
             )
 
+            // Pager 直接铺到屏幕底部，底部控制层是浮在它上面的，
+            // 这样歌词能一直延伸到进度条底下，不会出现一条"分界带"。
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
@@ -190,26 +190,32 @@ private fun NowPlayingScreen(
                 beyondViewportPageCount = 1,
             ) { page ->
                 if (page == 0) {
-                    CoverPage(song = song)
+                    CoverPage(
+                        song = song,
+                        state = state,
+                        viewModel = viewModel,
+                        onOpenQueue = { showQueue = true },
+                        bottomInset = PlayerBottomInset,
+                    )
                 } else {
                     LyricsPage(
                         state = state,
                         lyricsState = lyricsState,
                         viewModel = viewModel,
+                        bottomInset = PlayerBottomInset,
                     )
                 }
             }
-
-            // 进度条 / 操作栏 / 页指示器固定在 Pager 外面：
-            // 两页共用同一套位置，滑动切页时下面这一块完全不动，只有中间内容替换。
-            PlayerBottomBar(
-                state = state,
-                viewModel = viewModel,
-                page = pagerState.currentPage,
-                pagerState = pagerState,
-                onOpenQueue = { showQueue = true },
-            )
         }
+
+        PlayerBottomBar(
+            state = state,
+            viewModel = viewModel,
+            pagerState = pagerState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding(),
+        )
 
         QueuePanel(
             visible = showQueue,
@@ -238,11 +244,13 @@ private fun PlayerTopBar(
             .height(56.dp)
             .padding(horizontal = 4.dp),
     ) {
+        // 收起播放页（和 QQ 音乐 / Apple Music 一致：左上角是向下箭头，不是返回箭头）
         IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = stringResource(R.string.action_back),
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.action_collapse),
                 tint = Color.White,
+                modifier = Modifier.size(28.dp),
             )
         }
         Column(
@@ -271,113 +279,122 @@ private fun PlayerTopBar(
                 contentDescription = stringResource(
                     if (page == 0) R.string.action_show_lyrics else R.string.action_show_cover,
                 ),
-                tint = if (page == 1) accent else Color.White,
+                tint = if (page == 1) accent else Color.White.copy(alpha = 0.85f),
             )
         }
     }
 }
 
 /**
- * 底部固定控制区：进度条 + 播放控制 + 页指示器。
+ * 悬浮在页面之上的底部条：只有进度条 + 页指示器，两页共用、位置完全一致。
  *
- * 歌词页不需要播放按钮（整屏留给歌词），但这里**不改变高度**：
- * 按钮只是淡出，操作行仍然占同样的空间，所以两页的进度条位置完全一致，
- * 左右滑动时下面这一块不会跳动。
+ * 播放控制没有放这里 —— 它是封面页内容的一部分（见 [CoverPage]），
+ * 所以歌词页底部就是"一条进度条"，不会空出一大块，也不会和歌词打架。
  */
 @Composable
 private fun PlayerBottomBar(
     state: PlaybackState,
     viewModel: PlayerViewModel,
-    page: Int,
     pagerState: PagerState,
-    onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val controlsAlpha by animateFloatAsState(
-        targetValue = if (page == 0) 1f else 0f,
-        animationSpec = tween(240),
-        label = "transportAlpha",
-    )
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .padding(top = 2.dp, bottom = 4.dp),
-    ) {
-        ProgressSlider(
-            positionMs = state.positionMs,
-            durationMs = state.durationMs,
-            onSeek = viewModel::seekTo,
-        )
+    Box(modifier.fillMaxWidth()) {
+        // 底部往上淡出，让歌词在这块区域里自然隐掉，不形成一条硬边
         Box(
-            contentAlignment = Alignment.Center,
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)),
+                    ),
+                ),
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(TransportRowHeight),
+                .padding(horizontal = 24.dp)
+                .padding(top = 14.dp, bottom = 2.dp),
         ) {
-            if (controlsAlpha > 0.01f) {
-                TransportControls(
-                    state = state,
-                    viewModel = viewModel,
-                    onOpenQueue = onOpenQueue,
-                    modifier = Modifier.alpha(controlsAlpha),
-                )
-            }
+            ProgressSlider(
+                positionMs = state.positionMs,
+                durationMs = state.durationMs,
+                onSeek = viewModel::seekTo,
+            )
+            PageIndicator(
+                pagerState = pagerState,
+                onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
+            )
         }
-        PageIndicator(
-            pagerState = pagerState,
-            onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
-        )
     }
 }
 
-/** 播放控制行的高度：歌词页用同高留白，保证进度条位置不跳 */
-private val TransportRowHeight = 72.dp
+/** 底部条占用的高度：封面页和歌词页都按这个让开 */
+private val PlayerBottomInset = 106.dp
 
+/**
+ * 封面页。播放控制是这一页自己的内容（不放在底部 overlay 里），
+ * 所以滑到歌词页时它会跟着一起滑走，底部始终只有那条进度条。
+ */
 @Composable
-private fun CoverPage(song: Song) {
+private fun CoverPage(
+    song: Song,
+    state: PlaybackState,
+    viewModel: PlayerViewModel,
+    onOpenQueue: () -> Unit,
+    bottomInset: Dp,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalPadding = 28.dp
         val maxArtwork = (maxWidth - horizontalPadding * 2).coerceAtLeast(80.dp)
-        // 底部控制区已经移出本页，封面可以用掉更多高度；小屏仍会先缩封面再挤文字
-        val artworkSize = (maxHeight - 92.dp).coerceIn(120.dp, maxArtwork)
+        val usable = (maxHeight - bottomInset).coerceAtLeast(200.dp)
+        // 歌名 + 歌手 + 播放控制大约占 200dp，剩下的给封面
+        val artworkSize = (usable - 200.dp).coerceIn(112.dp, maxArtwork)
         val shape = RoundedCornerShape(18.dp)
         val scrollState = rememberScrollState()
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
+                .padding(bottom = bottomInset)
                 .verticalScroll(scrollState)
-                .heightIn(min = maxHeight)
+                .heightIn(min = usable)
                 .padding(horizontal = horizontalPadding, vertical = 10.dp),
         ) {
-            ArtworkImage(
-                artwork = song.artwork,
-                shape = shape,
-                placeholderText = song.title,
-                placeholderIconColor = Color.White.copy(alpha = 0.5f),
-                modifier = Modifier
-                    .size(artworkSize)
-                    .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black),
-            )
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text = song.title,
-                style = AppTheme.typography.title2,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = song.artist,
-                style = AppTheme.typography.body,
-                color = Color.White.copy(alpha = 0.62f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                ArtworkImage(
+                    artwork = song.artwork,
+                    shape = shape,
+                    placeholderText = song.title,
+                    placeholderIconColor = Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .size(artworkSize)
+                        .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black),
+                )
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = song.title,
+                    style = AppTheme.typography.title2,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = song.artist,
+                    style = AppTheme.typography.body,
+                    color = Color.White.copy(alpha = 0.62f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TransportControls(
+                state = state,
+                viewModel = viewModel,
+                onOpenQueue = onOpenQueue,
             )
         }
     }
@@ -612,26 +629,35 @@ private fun LyricsPage(
     state: PlaybackState,
     lyricsState: LyricsUiState,
     viewModel: PlayerViewModel,
+    bottomInset: Dp,
 ) {
-    // 播放控制已经挪到 Pager 外面的固定底栏，这里整块留给歌词
     Box(Modifier.fillMaxSize()) {
-        when (lyricsState) {
-            LyricsUiState.Loading -> CircularProgressIndicator(
-                color = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.align(Alignment.Center),
-            )
-            LyricsUiState.None -> NoLyrics(
-                onReload = viewModel::reloadLyrics,
-                modifier = Modifier.align(Alignment.Center),
-            )
-            is LyricsUiState.Ready -> SyncedLyrics(
-                lyrics = lyricsState.lyrics,
-                positionMs = state.positionMs,
-                onSeek = viewModel::seekTo,
-            )
+        // 歌词区抬到进度条之上，歌词不会压到进度条和时间的字上；
+        // 裁切的边界用两层很短的渐变柔化，看起来不是一条硬线。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(bottom = bottomInset),
+        ) {
+            when (lyricsState) {
+                LyricsUiState.Loading -> CircularProgressIndicator(
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                LyricsUiState.None -> NoLyrics(
+                    onReload = viewModel::reloadLyrics,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                is LyricsUiState.Ready -> SyncedLyrics(
+                    lyrics = lyricsState.lyrics,
+                    positionMs = state.positionMs,
+                    onSeek = viewModel::seekTo,
+                    bottomInset = bottomInset,
+                )
+            }
+            EdgeFade(alignTop = true)
+            EdgeFade(alignTop = false)
         }
-        EdgeFade(alignTop = true)
-        EdgeFade(alignTop = false)
     }
 }
 
@@ -643,6 +669,7 @@ private fun SyncedLyrics(
     lyrics: Lyrics,
     positionMs: Long,
     onSeek: (Long) -> Unit,
+    bottomInset: Dp,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -674,10 +701,10 @@ private fun SyncedLyrics(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 底部控制栏移出歌词页之后，这里就是整块可用高度：
-        // 上下各留半屏，当前行正好落在正中间偏下一点（视线最舒服的位置）。
+        // 当前行落在"可见区域"（已经扣掉底部进度条）的正中偏下一点
+        val visible = (maxHeight - bottomInset).coerceAtLeast(80.dp)
         val verticalPadding = if (lyrics.synced) {
-            (maxHeight / 2 + 16.dp).coerceAtLeast(24.dp)
+            (visible / 2 + 8.dp).coerceAtLeast(24.dp)
         } else {
             24.dp
         }

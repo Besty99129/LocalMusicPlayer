@@ -73,6 +73,7 @@
     <string name="queue_empty">播放列表是空的</string>
     <string name="action_close">关闭</string>
     <string name="action_back">返回</string>
+    <string name="action_collapse">收起播放页</string>
     <string name="action_show_lyrics">显示歌词</string>
     <string name="action_show_cover">返回封面</string>
 
