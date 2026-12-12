@@ -327,25 +327,25 @@ private fun CoverPage(
     )
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val horizontalPadding = 16.dp
-        val maxArtwork = (maxWidth - horizontalPadding * 2 - 24.dp).coerceAtLeast(80.dp)
-        // 封面高度同时受宽高限制，剩下的空间交给上下两个弹性留白，绝不溢出到屏幕外
-        val artworkSize = minOf(maxArtwork, maxHeight * 0.54f).coerceAtLeast(96.dp)
-        val artworkShape = RoundedCornerShape(16.dp)
+        val horizontalPadding = 8.dp
+        val panelPadding = 6.dp
+        val maxArtwork = (maxWidth - horizontalPadding * 2 - panelPadding * 2).coerceAtLeast(80.dp)
+        // 封面同时受宽度和高度限制：长屏手机上宽度先到顶，多出来的高度留给下面的弹性间距
+        val artworkSize = minOf(maxArtwork, maxHeight * 0.72f).coerceAtLeast(96.dp)
+        val artworkShape = RoundedCornerShape(14.dp)
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = horizontalPadding, vertical = 6.dp),
+                .padding(horizontal = horizontalPadding, vertical = 4.dp),
         ) {
-            Spacer(Modifier.weight(1f, fill = false))
             // 封面：单独一块面板，四周内边距完全相同
             Box(
                 modifier = Modifier
                     .glassPanel(brush, panelShape)
-                    .padding(12.dp),
+                    .padding(panelPadding),
             ) {
                 ArtworkImage(
                     artwork = song.artwork,
@@ -358,49 +358,50 @@ private fun CoverPage(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = song.title,
-                style = AppTheme.typography.title2,
-                color = colors.label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = song.artist,
-                style = AppTheme.typography.body,
-                color = colors.secondaryLabel,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(16.dp))
+            // 标题和播放控制作为下半组：空白被 SpaceBetween 均分成上下两段，
+            // 不像之前那样全部堆成一段断层
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = song.title,
+                    style = AppTheme.typography.title2,
+                    color = colors.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = song.artist,
+                    style = AppTheme.typography.body,
+                    color = colors.secondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(18.dp))
 
-            // 控制：更紧凑的一块面板
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .glassPanel(brush, panelShape)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                ProgressSlider(
-                    positionMs = state.positionMs,
-                    durationMs = state.durationMs,
-                    onSeek = viewModel::seekTo,
-                )
-                TransportControls(
-                    state = state,
-                    viewModel = viewModel,
-                    onOpenQueue = onOpenQueue,
-                    compact = true,
-                )
-                PageIndicator(
-                    pagerState = pagerState,
-                    onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(brush, panelShape)
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                ) {
+                    ProgressSlider(
+                        positionMs = state.positionMs,
+                        durationMs = state.durationMs,
+                        onSeek = viewModel::seekTo,
+                    )
+                    TransportControls(
+                        state = state,
+                        viewModel = viewModel,
+                        onOpenQueue = onOpenQueue,
+                        compact = true,
+                    )
+                    PageIndicator(
+                        pagerState = pagerState,
+                        onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f, fill = false))
         }
     }
 }
