@@ -1,10 +1,14 @@
+// 国内镜像只在本地构建时使用。
+// GitHub Actions 的 runner 在境外：阿里云 Maven 对境外 IP 会返回硬错误（不是 404），
+// Gradle 收到后直接终止插件解析、不会回落到官方仓库，所以 CI 上必须走官方源。
+// 腾讯云的 Gradle 发行包镜像在 CI 上是通的（见 gradle-wrapper.properties），所以那处保留。
 pluginManagement {
     repositories {
-        // 国内镜像放最前：阿里云代理了 Google Maven 和 Maven Central，国内直连比官方仓库快很多；
-        // 镜像没有的构件会自动落到下面的官方仓库。
-        maven("https://maven.aliyun.com/repository/gradle-plugin")
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public")
+        if (System.getenv("GITHUB_ACTIONS") != "true") {
+            maven("https://maven.aliyun.com/repository/gradle-plugin")
+            maven("https://maven.aliyun.com/repository/google")
+            maven("https://maven.aliyun.com/repository/public")
+        }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -14,8 +18,10 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public")
+        if (System.getenv("GITHUB_ACTIONS") != "true") {
+            maven("https://maven.aliyun.com/repository/google")
+            maven("https://maven.aliyun.com/repository/public")
+        }
         google()
         mavenCentral()
     }
