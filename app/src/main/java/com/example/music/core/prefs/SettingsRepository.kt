@@ -42,6 +42,38 @@ class SettingsRepository @Inject constructor(
         }
         .distinctUntilChanged()
 
+    /**
+     * 用户额外指定要扫描的文件夹（绝对路径）。
+     * 系统媒体库只收录它自己扫过的目录，用户自建的文件夹往往不在其中，
+     * 所以这些目录由 App 主动遍历、再逐个交给系统媒体扫描器收录。
+     */
+    val scanFolders: Flow<List<String>> = store.data
+        .map { prefs ->
+            prefs[KEY_SCAN_FOLDERS]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                ?: emptyList()
+        }
+        .distinctUntilChanged()
+
+    suspend fun addScanFolder(path: String) {
+        val normalized = path.trim().trimEnd('/')
+        if (normalized.isEmpty()) return
+        store.edit { prefs ->
+            val current = prefs[KEY_SCAN_FOLDERS].toPathList()
+            if (normalized !in current) prefs[KEY_SCAN_FOLDERS] = (current + normalized).joinToString("\n")
+        }
+    }
+
+    suspend fun removeScanFolder(path: String) {
+        store.edit { prefs ->
+            val next = prefs[KEY_SCAN_FOLDERS].toPathList() - path
+            if (next.isEmpty()) prefs.remove(KEY_SCAN_FOLDERS) else prefs[KEY_SCAN_FOLDERS] = next.joinToString("\n")
+        }
+    }
+
     suspend fun setMinDurationSec(seconds: Int) {
         store.edit { it[KEY_MIN_DURATION] = seconds }
     }
@@ -61,8 +93,12 @@ class SettingsRepository @Inject constructor(
         private val KEY_MIN_DURATION = intPreferencesKey("min_duration_sec")
         private val KEY_THEME_MODE: Preferences.Key<String> = stringPreferencesKey("theme_mode")
         private val KEY_ACCENT: Preferences.Key<String> = stringPreferencesKey("accent")
+        private val KEY_SCAN_FOLDERS: Preferences.Key<String> = stringPreferencesKey("scan_folders")
     }
 }
+
+private fun String?.toPathList(): List<String> =
+    this?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
 
 private inline fun <reified T : Enum<T>> String?.toEnum(default: T): T =
     this?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: default

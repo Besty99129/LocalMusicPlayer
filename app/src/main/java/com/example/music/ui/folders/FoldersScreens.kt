@@ -7,12 +7,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +31,7 @@ import com.example.music.ui.components.Chevron
 import com.example.music.ui.components.EmptyState
 import com.example.music.ui.components.LargeTitleScreen
 import com.example.music.ui.components.ListRow
+import com.example.music.ui.components.NavIconButton
 import com.example.music.ui.theme.AppTheme
 
 @Composable
@@ -102,6 +106,12 @@ fun FolderDetailScreen(
     viewModel: FolderDetailViewModel = hiltViewModel(),
 ) {
     val songs by viewModel.songs.collectAsStateWithLifecycle()
+
+    // 提到这里持有，是为了在顶栏放一个「批量操作」按钮直接进入多选模式
+    // （不进去之前，长按歌曲菜单里的"多选"仍然可用）
+    val selection = rememberSaveable { mutableStateOf<Set<Long>?>(null) }
+    val selecting = selection.value != null
+
     SongListScreen(
         title = viewModel.folderName,
         songs = songs,
@@ -109,5 +119,15 @@ fun FolderDetailScreen(
         onShuffle = viewModel::shuffle,
         onBack = onBack,
         backLabel = backLabel,
+        selectionState = selection,
+        navActions = {
+            if (!selecting && !songs.isNullOrEmpty()) {
+                NavIconButton(
+                    icon = Icons.Rounded.Checklist,
+                    contentDescription = stringResource(R.string.folder_batch_select),
+                    onClick = { selection.value = emptySet() },
+                )
+            }
+        },
     )
 }

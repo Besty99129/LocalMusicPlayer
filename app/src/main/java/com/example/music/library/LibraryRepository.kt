@@ -9,11 +9,13 @@ import com.example.music.library.db.SongDao
 import com.example.music.library.db.SongEntity
 import com.example.music.library.db.toEntity
 import com.example.music.library.db.toModel
+import com.example.music.scanner.CustomFolderScanner
 import com.example.music.scanner.MediaStoreObserver
 import com.example.music.scanner.MediaStoreScanner
 import com.example.music.scanner.ScanFilter
 import com.example.music.scanner.SystemMediaScanner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,6 +49,7 @@ class LibraryRepository @Inject constructor(
     private val scanner: MediaStoreScanner,
     private val observer: MediaStoreObserver,
     private val systemScanner: SystemMediaScanner,
+    private val customFolderScanner: CustomFolderScanner,
     private val settings: SettingsRepository,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
@@ -88,6 +92,8 @@ class LibraryRepository @Inject constructor(
     fun start() {
         if (watchJob != null) return
         watchJob = scope.launch {
+            // 用户自建的文件夹先喂给系统媒体库，否则 MediaStore 里根本没有这些歌
+            indexCustomFolders()
             refresh()
             merge(
                 observer.changes(),
@@ -96,10 +102,33 @@ class LibraryRepository @Inject constructor(
         }
     }
 
+    /**
+     * 把用户指定的文件夹里的音频文件交给系统媒体扫描器。
+     * 收录是异步的，收录完成后 MediaStoreObserver 会触发 [refresh]。
+     */
+    suspend fun indexCustomFolders(): Int {
+        val folders = settings.scanFolders.first()
+        if (folders.isEmpty()) return 0
+        _scanStatus.update { it.copy(isScanning = true) }
+        val count = runCatching { customFolderScanner.index(folders) }.getOrDefault(0)
+        _scanStatus.update { it.copy(isScanning = false) }
+        return count
+    }
+
+    /** 计算用户指定文件夹里有多少个音频文件（不写入媒体库，仅用于设置页提示） */
+    suspend fun countInScanFolders(): Int = withContext(Dispatchers.IO) {
+        val folders = settings.scanFolders.first()
+        if (folders.isEmpty()) 0 else customFolderScanner.countAudioFiles(folders)
+    }
+
     /** 让系统重新索引存储，再刷新媒体库。 */
     suspend fun rescan() {
         _scanStatus.update { it.copy(isScanning = true) }
-        systemScanner.requestScan(dao.getFolderPaths())
+        val customFolders = settings.scanFolders.first()
+        if (customFolders.isNotEmpty()) {
+            runCatching { customFolderScanner.index(customFolders) }
+        }
+        systemScanner.requestScan(customFolders + dao.getFolderPaths())
         refresh()
     }
 

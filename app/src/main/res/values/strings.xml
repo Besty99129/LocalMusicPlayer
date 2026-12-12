@@ -89,6 +89,11 @@
     <string name="settings_section_scan">扫描</string>
     <string name="settings_min_duration">忽略短于</string>
     <string name="settings_min_duration_footer">太短的音频通常是提示音或录音，会被忽略。</string>
+    <string name="settings_section_scan_folders">扫描文件夹</string>
+    <string name="settings_scan_folders_footer">系统的音乐库只会收录它自己扫过的目录，一般是 Music 和 Download。把你自己的音乐文件夹加进来，App 会主动遍历里面的音频并交给系统收录，之后就能正常显示和播放。</string>
+    <string name="settings_add_scan_folder">添加文件夹</string>
+    <string name="settings_remove_folder">移除这个文件夹</string>
+    <string name="settings_indexed_result">本次收录 %1$d 个文件</string>
     <string name="settings_seconds">%d 秒</string>
     <string name="settings_no_limit">不限</string>
     <string name="settings_section_background">后台播放</string>
@@ -178,6 +183,7 @@
     <string name="selected_count">已选择 %d 首</string>
     <string name="select_all">全选</string>
     <string name="deselect_all">全不选</string>
+    <string name="folder_batch_select">批量操作</string>
     <string name="select_songs_title">选择歌曲</string>
 
     <!-- 歌曲信息 -->
