@@ -321,28 +321,26 @@ private fun CoverPage(
         if (colors.isDark) {
             listOf(tint.copy(alpha = 0.46f), tint.copy(alpha = 0.16f))
         } else {
-            // 浅色背景上用"白玻璃 + 一点封面色"，否则面板和背景糊成一片
-            listOf(Color.White.copy(alpha = 0.88f), tint.copy(alpha = 0.20f))
+            // 浅色：白玻璃打底，下半截带一点封面色，否则整块惨白、和背景分不出边界
+            listOf(Color.White.copy(alpha = 0.62f), tint.copy(alpha = 0.34f))
         },
     )
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalPadding = 16.dp
         val maxArtwork = (maxWidth - horizontalPadding * 2 - 24.dp).coerceAtLeast(80.dp)
-        // 上下面板 + 歌名区 + 间距大约占 272dp，剩下的给封面
-        val artworkSize = (maxHeight - 272.dp).coerceIn(112.dp, maxArtwork)
+        // 封面高度同时受宽高限制，剩下的空间交给上下两个弹性留白，绝不溢出到屏幕外
+        val artworkSize = minOf(maxArtwork, maxHeight * 0.54f).coerceAtLeast(96.dp)
         val artworkShape = RoundedCornerShape(16.dp)
-        val scrollState = rememberScrollState()
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .heightIn(min = maxHeight)
-                .padding(horizontal = horizontalPadding, vertical = 8.dp),
+                .padding(horizontal = horizontalPadding, vertical = 6.dp),
         ) {
+            Spacer(Modifier.weight(1f, fill = false))
             // 封面：单独一块面板，四周内边距完全相同
             Box(
                 modifier = Modifier
@@ -360,7 +358,7 @@ private fun CoverPage(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = song.title,
                 style = AppTheme.typography.title2,
@@ -376,7 +374,7 @@ private fun CoverPage(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
             // 控制：更紧凑的一块面板
             Column(
@@ -402,6 +400,7 @@ private fun CoverPage(
                     onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
                 )
             }
+            Spacer(Modifier.weight(1f, fill = false))
         }
     }
 }
@@ -412,7 +411,7 @@ private fun Modifier.glassPanel(brush: Brush, shape: Shape): Modifier {
     val border = if (AppTheme.colors.isDark) {
         Color.White.copy(alpha = 0.12f)
     } else {
-        Color.Black.copy(alpha = 0.06f)
+        Color.Black.copy(alpha = 0.11f)
     }
     return this
         .clip(shape)
@@ -792,7 +791,7 @@ private fun MiniProgressCard(
             )
             .clip(shape)
             .hazeChild(state = hazeState, style = darkGlassStyle())
-            .border(0.5.dp, if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.07f), shape)
+            .border(0.5.dp, if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.12f), shape)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         val colors = AppTheme.colors
@@ -1068,16 +1067,18 @@ private fun NoLyrics(onReload: () -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 private fun BoxScope.EdgeFade(alignTop: Boolean) {
+    // 渐变要跟着主题走：深色用黑、浅色用白，否则浅色主题下顶部会糊一条脏灰边
+    val shade = if (AppTheme.colors.isDark) Color.Black else Color.White
     val brush = if (alignTop) {
-        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent))
+        Brush.verticalGradient(listOf(shade.copy(alpha = 0.42f), Color.Transparent))
     } else {
-        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)))
+        Brush.verticalGradient(listOf(Color.Transparent, shade.copy(alpha = 0.42f)))
     }
     Box(
         Modifier
             .align(if (alignTop) Alignment.TopCenter else Alignment.BottomCenter)
             .fillMaxWidth()
-            .height(48.dp)
+            .height(56.dp)
             .background(brush),
     )
 }
