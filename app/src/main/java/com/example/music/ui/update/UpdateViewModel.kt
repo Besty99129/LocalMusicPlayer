@@ -29,5 +29,8 @@ class UpdateViewModel @Inject constructor(
     fun download(release: ReleaseInfo) = updater.startDownload(release)
     fun install(file: File) = updater.install(file)
     fun openUrl(url: String) = updater.openUrl(url)
+
+    /** 下载失败时用浏览器打开镜像链接 */
+    fun openMirrorDownload(release: ReleaseInfo) = updater.openMirrorDownload(release)
     fun canInstall(): Boolean = updater.canInstallPackages()
 }

@@ -28,6 +28,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,7 +47,7 @@ sealed interface CheckState {
 sealed interface DownloadState {
     data object None : DownloadState
     /** progress 为 0~1；拿不到文件大小时为 null */
-    data class Running(val progress: Float?) : DownloadState
+    data class Running(val progress: Float?, val note: String = "") : DownloadState
     data class Done(val file: File) : DownloadState
     data object Failed : DownloadState
 }
@@ -54,11 +55,17 @@ sealed interface DownloadState {
 /**
  * 应用内更新：从 GitHub Releases 检查新版本、下载安装包、调起系统安装。
  * 安装包保存在应用缓存目录，不需要存储权限。
+ *
+ * 两个和"国内网络"直接相关的设计：
+ * 1. 检查更新走多源（官方 API → 加速镜像），见 [GitHubReleaseSource]。
+ * 2. 下载走多镜像 + 断点续传，见 [downloadApk]：上一个镜像失败就换下一个，
+ *    成功的镜像记下来下次优先用。
  */
 @Singleton
 class AppUpdater @Inject constructor(
     @ApplicationContext private val context: Context,
     private val source: GitHubReleaseSource,
+    private val remote: RemoteConfigStore,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     private val store = context.updateDataStore
@@ -80,13 +87,19 @@ class AppUpdater @Inject constructor(
     val isConfigured: Boolean get() = repo.isNotBlank()
     val repoPageUrl: String get() = "https://github.com/$repo"
 
-    /** 打开 App 时调用：每 [AUTO_CHECK_INTERVAL_MS] 最多查一次，跳过的版本不再提示 */
+    /** 打开 App 时调用：正式通道 12 小时一次，预览通道 30 分钟一次；跳过的版本不再提示 */
     fun autoCheck() {
         if (!isConfigured) return
         scope.launch {
-            val prefs = store.data.first()
-            val last = prefs[KEY_LAST_CHECK] ?: 0L
-            if (System.currentTimeMillis() - last < AUTO_CHECK_INTERVAL_MS) return@launch
+            remote.refreshIfStale()
+            val conf = remote.get()
+            val intervalMs = if (conf.isPreview) {
+                PREVIEW_CHECK_INTERVAL_MS
+            } else {
+                conf.checkIntervalMinutes.coerceIn(30, 7 * 24 * 60).toLong() * 60_000L
+            }
+            val last = store.data.first()[KEY_LAST_CHECK] ?: 0L
+            if (System.currentTimeMillis() - last < intervalMs) return@launch
             check(manual = false)
         }
     }
@@ -102,12 +115,20 @@ class AppUpdater @Inject constructor(
         checkJob = scope.launch {
             _checkState.value = CheckState.Checking
             try {
-                val latest = source.latest(repo)
+                val conf = remote.get()
+                val latest = source.latest(repo, includePrerelease = conf.isPreview)
                 store.edit { it[KEY_LAST_CHECK] = System.currentTimeMillis() }
-                if (Versions.isNewer(latest.version, BuildConfig.VERSION_NAME)) {
+                val hasNewer = if (conf.isPreview) {
+                    // 预览通道：tag 变了就是新包（同一个版本号会反复出包，不比较版本号）
+                    latest.tag != store.data.first()[KEY_INSTALLED_TAG]
+                } else {
+                    Versions.isNewer(latest.version, BuildConfig.VERSION_NAME)
+                }
+                if (hasNewer) {
                     _checkState.value = CheckState.Available(latest)
                     val skipped = store.data.first()[KEY_SKIPPED]
-                    if (manual || skipped != latest.version) _prompt.value = latest
+                    val skipKey = if (conf.isPreview) latest.tag else latest.version
+                    if (manual || skipped != skipKey) _prompt.value = latest
                 } else {
                     _checkState.value = CheckState.UpToDate
                 }
@@ -127,11 +148,22 @@ class AppUpdater @Inject constructor(
 
     fun dismissPrompt() {
         if (_download.value is DownloadState.Running) cancelDownload()
+        // 预览通道：关掉弹窗就当"这个包我看过了"，在新包出现前不再打扰
+        _prompt.value?.let { release ->
+            scope.launch {
+                if (remote.get().isPreview) {
+                    store.edit { it[KEY_INSTALLED_TAG] = release.tag }
+                }
+            }
+        }
         _prompt.value = null
     }
 
     fun skip(release: ReleaseInfo) {
-        scope.launch { store.edit { it[KEY_SKIPPED] = release.version } }
+        scope.launch {
+            val conf = remote.get()
+            store.edit { it[KEY_SKIPPED] = if (conf.isPreview) release.tag else release.version }
+        }
         dismissPrompt()
     }
 
@@ -186,53 +218,154 @@ class AppUpdater @Inject constructor(
         }
     }
 
+    /**
+     * 兜底：用浏览器打开镜像下载地址（不走 App 内下载）。
+     * 比打开 GitHub 发布页实用——发布页在国内同样可能打不开。
+     */
+    fun openMirrorDownload(release: ReleaseInfo) {
+        scope.launch {
+            val url = runCatching {
+                val conf = remote.get()
+                val preferred = store.data.first()[KEY_MIRROR]
+                NetMirrors.candidates(release.apkUrl, conf.mirrors, preferred).firstOrNull()?.url
+            }.getOrNull() ?: release.apkUrl
+            openUrl(url)
+        }
+    }
+
+    /**
+     * 多镜像下载：依次尝试候选地址，任何一步失败就换下一个；支持 .part 断点续传，
+     * 下完校验大小和 SHA-256（有的话）。
+     */
     private suspend fun downloadApk(release: ReleaseInfo): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, UPDATE_DIR).apply { mkdirs() }
-        // 只保留这一个安装包，旧的删掉
-        dir.listFiles()?.forEach { it.delete() }
         val target = File(dir, "LocalMusicPlayer-${release.version}.apk")
         val temp = File(dir, target.name + ".part")
+        // 只清理旧版本留下的文件，当前版本的 .part 留着续传
+        dir.listFiles()?.forEach { file ->
+            if (!file.name.startsWith(target.name)) file.delete()
+        }
 
-        val conn = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
+        val conf = remote.get()
+        val preferred = store.data.first()[KEY_MIRROR]
+        val candidates = NetMirrors.candidates(release.apkUrl, conf.mirrors, preferred)
+
+        var lastError: Exception? = null
+        for (candidate in candidates) {
+            if (!isActive) throw IOException("Cancelled")
+            val note = mirrorName(candidate.url)
+            _download.value = DownloadState.Running(0f, note)
+            try {
+                fetch(candidate.url, temp, release)
+                if (!isActive) throw IOException("Cancelled")
+                if (temp.exists()) {
+                    if (!temp.renameTo(target)) {
+                        temp.copyTo(target, overwrite = true)
+                        temp.delete()
+                    }
+                }
+                if (!target.exists() || target.length() <= 0L) throw IOException("Empty file")
+                // 记住这个镜像可用，下次直接用它
+                store.edit { it[KEY_MIRROR] = candidate.template }
+                return@withContext target
+            } catch (e: Exception) {
+                if (!isActive) throw IOException("Cancelled")
+                lastError = e
+            }
+        }
+        throw lastError ?: IOException("All mirrors failed")
+    }
+
+    /** 从单个地址下载到 temp；支持续传 */
+    private fun fetch(url: String, temp: File, release: ReleaseInfo) {
+        val already = if (temp.exists()) temp.length() else 0L
+        if (already > 0 && release.apkSize > 0 && already >= release.apkSize) return
+
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "LocalMusicPlayer")
+            if (already > 0) setRequestProperty("Range", "bytes=$already-")
         }
         try {
-            if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
-            val total = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSize.takeIf { it > 0 }
-            var read = 0L
+            val code = conn.responseCode
+            val resuming = code == HttpURLConnection.HTTP_PARTIAL && already > 0
+            if (code !in 200..299) throw IOException("HTTP $code")
+            if (!resuming) temp.delete()
+            temp.parentFile?.mkdirs()
+
+            val startAt = if (resuming) already else 0L
+            val contentLen = conn.contentLengthLong
+            val total = when {
+                release.apkSize > 0 -> release.apkSize
+                contentLen > 0 -> startAt + contentLen
+                else -> -1L
+            }
+            var read = startAt
             var lastEmit = 0L
             conn.inputStream.use { input ->
-                temp.outputStream().use { output ->
+                java.io.FileOutputStream(temp, resuming).use { output ->
                     val buffer = ByteArray(64 * 1024)
-                    while (isActive) {
+                    while (true) {
                         val n = input.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n)
                         read += n
-                        if (read - lastEmit > 256 * 1024 || read == total) {
+                        if (read - lastEmit > 128 * 1024) {
                             lastEmit = read
-                            _download.value = DownloadState.Running(total?.let { (read.toFloat() / it).coerceIn(0f, 1f) })
+                            val p = if (total > 0) (read.toFloat() / total).coerceIn(0f, 1f) else null
+                            _download.value = DownloadState.Running(p, mirrorName(url))
                         }
                     }
                 }
             }
-            if (!isActive) throw IOException("Cancelled")
-            if (total != null && read != total) throw IOException("Incomplete download")
-            if (!temp.renameTo(target)) throw IOException("Rename failed")
-            target
+            if (total > 0 && read != total) throw IOException("Incomplete: $read/$total")
+            val digest = release.apkSha256
+            if (digest.isNotBlank()) {
+                val actual = sha256(temp)
+                if (!actual.equals(digest, ignoreCase = true)) {
+                    temp.delete()
+                    throw IOException("SHA-256 mismatch")
+                }
+            }
+            _download.value = DownloadState.Running(1f, mirrorName(url))
         } finally {
             conn.disconnect()
-            temp.delete()
         }
+    }
+
+    private fun sha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                md.update(buffer, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
+    /** 状态文案里显示用：镜像域名 */
+    private fun mirrorName(url: String): String = runCatching {
+        URL(url).host ?: ""
+    }.getOrDefault("")
+
+    /** 装完之后调用：记下装的是哪个 tag（预览通道用来判断有没有新包） */
+    fun markInstalled(releaseTag: String) {
+        scope.launch { store.edit { it[KEY_INSTALLED_TAG] = releaseTag } }
     }
 
     private companion object {
         const val UPDATE_DIR = "updates"
-        const val AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
+        const val PREVIEW_CHECK_INTERVAL_MS = 60 * 60 * 1000L
+        const val CONNECT_TIMEOUT_MS = 8_000
+        const val READ_TIMEOUT_MS = 30_000
         val KEY_LAST_CHECK = longPreferencesKey("last_check")
         val KEY_SKIPPED = stringPreferencesKey("skipped_version")
+        val KEY_MIRROR = stringPreferencesKey("best_mirror")
+        val KEY_INSTALLED_TAG = stringPreferencesKey("installed_tag")
     }
 }

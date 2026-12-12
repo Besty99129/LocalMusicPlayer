@@ -56,6 +56,25 @@ Android 本地音乐播放器。视觉上保留毛玻璃、大标题的简洁风
 - **没有封面时**：按歌曲生成渐变色 + 歌名首字作为占位图，不再显示灰色的音符方块。
 - 播放引擎是 Media3 / ExoPlayer；支持的格式取决于系统解码器，常见 MP3、AAC/M4A、FLAC、WAV、OGG、Opus 都可以。
 
+## 快速修复（预览通道）
+
+改小 bug 不想走完整发布流程时，直接用预览通道：
+
+```powershell
+git add -A; git commit -m "fix: ..."; git push
+```
+
+推完 `Preview` 工作流（`.github/workflows/preview.yml`）会自动编译签名 APK 并发布成 prerelease，
+5 分钟后手机上「设置 → 检查更新」就能装，**不用改版本号、不用打标签**。
+预览包的 `versionCode` 和正式版相同，所以能覆盖安装，也能随时装回正式版。
+
+App 端要提示预览版，把仓库根目录 `update.json` 里的 `"channel"` 改成 `"preview"` 即可——
+这个文件也是远程配置文件，负责下载镜像表、检查间隔、阈值和规则包，改它不用发版。
+
+连 USB 调试时还有更快的路：`scripts\run.ps1` 编译完直接 adb 覆盖安装并启动。
+
+国内网络相关的细节见 [docs/update-and-hotfix.md](docs/update-and-hotfix.md)。
+
 ## 发布新版本
 
 ```powershell

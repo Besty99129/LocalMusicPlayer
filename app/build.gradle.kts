@@ -30,6 +30,11 @@ android {
         versionName = providers.gradleProperty("app.versionName").get()
 
         buildConfigField("String", "GITHUB_REPO", "\"${providers.gradleProperty("app.githubRepo").getOrElse("")}\"")
+        buildConfigField(
+            "String",
+            "UPDATE_MANIFEST_URL",
+            "\"${providers.gradleProperty("app.updateManifestUrl").getOrElse("")}\"",
+        )
     }
 
     signingConfigs {

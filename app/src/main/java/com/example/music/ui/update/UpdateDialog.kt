@@ -106,7 +106,7 @@ private fun UpdateDialog(release: ReleaseInfo, download: DownloadState, viewMode
                             style = AppTheme.typography.footnote,
                             color = colors.accent,
                             modifier = Modifier
-                                .bounceClick(haptic = false) { viewModel.openUrl(release.pageUrl) }
+                                .bounceClick(haptic = false) { viewModel.openMirrorDownload(release) }
                                 .padding(top = 6.dp),
                         )
                     }

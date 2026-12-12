@@ -1,0 +1,38 @@
+{
+  "channel": "stable",
+
+  "mirrors": [
+    "https://gh-proxy.com/{{url}}",
+    "https://ghproxy.net/{{url}}",
+    "{{url}}",
+    "https://ghfast.top/{{url}}",
+    "https://github.moeyy.xyz/{{url}}"
+  ],
+
+  "apiTemplates": [
+    "https://api.github.com/repos/{{repo}}/releases/latest",
+    "https://gh-proxy.com/https://api.github.com/repos/{{repo}}/releases/latest"
+  ],
+
+  "checkIntervalMinutes": 720,
+
+  "flags": {
+    "example_flag": false
+  },
+
+  "numbers": {
+    "min_duration_sec": 30
+  },
+
+  "strings": {},
+
+  "rules": {
+    "filename_strip": [
+      "\\(臻品母带\\)",
+      "\\(Hi-Res\\)",
+      "\\s*\\(\\d+\\)$"
+    ]
+  },
+
+  "notices": {}
+}

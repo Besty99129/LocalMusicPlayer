@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.music.update.RemoteConfigStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -19,12 +20,17 @@ private val Context.settingsDataStore by preferencesDataStore(name = "settings")
 @Singleton
 class SettingsRepository @Inject constructor(
     @ApplicationContext context: Context,
+    private val remote: RemoteConfigStore,
 ) {
     private val store = context.settingsDataStore
 
-    /** 扫描时忽略短于该秒数的音频 */
+    /**
+     * 扫描时忽略短于该秒数的音频。
+     * 没设置过时的默认值可以被远程配置改（update.json 里的 numbers.min_duration_sec），
+     * 这样调默认阈值不用发版。
+     */
     val minDurationSec: Flow<Int> = store.data
-        .map { it[KEY_MIN_DURATION] ?: DEFAULT_MIN_DURATION_SEC }
+        .map { it[KEY_MIN_DURATION] ?: remote.peek().number("min_duration_sec", DEFAULT_MIN_DURATION_SEC) }
         .distinctUntilChanged()
 
     val appearance: Flow<Appearance> = store.data
