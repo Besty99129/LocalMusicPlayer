@@ -1,6 +1,7 @@
 package com.example.music.ui.player
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -12,8 +13,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,12 +73,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -82,15 +92,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.example.music.R
 import com.example.music.core.model.PlaybackState
 import com.example.music.core.model.Song
+import com.example.music.core.util.formatDuration
 import com.example.music.lyrics.LyricLine
 import com.example.music.lyrics.Lyrics
 import com.example.music.ui.components.ArtworkImage
@@ -102,7 +117,6 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.scaleIn
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -115,6 +129,11 @@ import androidx.compose.ui.window.PopupProperties
 import com.example.music.core.model.PlayMode
 import com.example.music.ui.components.pressHighlight
 import com.example.music.ui.theme.AppTheme
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
 
 /**
@@ -165,15 +184,12 @@ private fun NowPlayingScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(bottom = 8.dp),
+                .navigationBarsPadding(),
         ) {
             PlayerTopBar(
                 song = song,
                 page = pagerState.currentPage,
-                onBack = {
-                    if (pagerState.currentPage == 1) scope.launch { pagerState.animateScrollToPage(0) } else onDismiss()
-                },
+                onBack = onDismiss,
                 onToggleLyrics = {
                     scope.launch {
                         pagerState.animateScrollToPage(if (pagerState.currentPage == 0) 1 else 0)
@@ -181,6 +197,8 @@ private fun NowPlayingScreen(
                 },
             )
 
+            // Pager 直接铺到屏幕底部，底部控制层是浮在它上面的，
+            // 这样歌词能一直延伸到进度条底下，不会出现一条"分界带"。
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
@@ -197,6 +215,7 @@ private fun NowPlayingScreen(
                         onOpenQueue = { showQueue = true },
                     )
                 } else {
+                    // 歌词页就是纯歌词：不放进度条和按钮，滑到这里只剩文字
                     LyricsPage(
                         state = state,
                         lyricsState = lyricsState,
@@ -225,7 +244,7 @@ private fun PlayerTopBar(
     onBack: () -> Unit,
     onToggleLyrics: () -> Unit,
 ) {
-    val accent = AppTheme.colors.accent
+    val colors = AppTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -233,11 +252,13 @@ private fun PlayerTopBar(
             .height(56.dp)
             .padding(horizontal = 4.dp),
     ) {
+        // 收起播放页（和 QQ 音乐 / Apple Music 一致：左上角是向下箭头，不是返回箭头）
         IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = stringResource(R.string.action_back),
-                tint = Color.White,
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.action_collapse),
+                tint = colors.label,
+                modifier = Modifier.size(28.dp),
             )
         }
         Column(
@@ -249,13 +270,13 @@ private fun PlayerTopBar(
             Text(
                 text = stringResource(if (page == 0) R.string.now_playing else R.string.lyrics),
                 style = AppTheme.typography.caption,
-                color = Color.White.copy(alpha = 0.6f),
+                color = colors.secondaryLabel,
                 maxLines = 1,
             )
             Text(
                 text = song.title,
                 style = AppTheme.typography.subhead,
-                color = Color.White,
+                color = colors.label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -266,12 +287,24 @@ private fun PlayerTopBar(
                 contentDescription = stringResource(
                     if (page == 0) R.string.action_show_lyrics else R.string.action_show_cover,
                 ),
-                tint = if (page == 1) accent else Color.White,
+                tint = if (page == 1) colors.accent else colors.secondaryLabel,
             )
         }
     }
 }
 
+/**
+ * 悬浮在页面之上的底部条：只有进度条 + 页指示器，两页共用、位置完全一致。
+ *
+ * 播放控制没有放这里 —— 它是封面页内容的一部分（见 [CoverPage]），
+ * 所以歌词页底部就是"一条进度条"，不会空出一大块，也不会和歌词打架。
+ */
+/**
+ * 封面页：封面面板 →（歌名、歌手）→ 控制面板。
+ *
+ * 封面单独一块玻璃面板（四周内边距相等，像装裱），歌名和歌手放在两块面板之间的
+ * 背景上，下面那块控制面板做得更紧凑一些。
+ */
 @Composable
 private fun CoverPage(
     song: Song,
@@ -281,74 +314,150 @@ private fun CoverPage(
     onOpenQueue: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val colors = AppTheme.colors
+    val tint = rememberArtworkTint(song)
+    val panelShape = RoundedCornerShape(22.dp)
+    val brush = Brush.verticalGradient(
+        if (colors.isDark) {
+            listOf(tint.copy(alpha = 0.46f), tint.copy(alpha = 0.16f))
+        } else {
+            // 浅色：白玻璃打底，下半截带一点封面色，否则整块惨白、和背景分不出边界
+            listOf(Color.White.copy(alpha = 0.62f), tint.copy(alpha = 0.34f))
+        },
+    )
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val horizontalPadding = 28.dp
-        val maxArtwork = (maxWidth - horizontalPadding * 2).coerceAtLeast(80.dp)
-        // 高度不够时先缩封面，保证小屏 / 横屏也不会把控制按钮挤出屏幕
-        val artworkSize = (maxHeight - 278.dp).coerceIn(112.dp, maxArtwork)
-        val shape = RoundedCornerShape(18.dp)
-        val scrollState = rememberScrollState()
+        val horizontalPadding = 16.dp
+        val maxArtwork = (maxWidth - horizontalPadding * 2 - 24.dp).coerceAtLeast(80.dp)
+        // 封面高度同时受宽高限制，剩下的空间交给上下两个弹性留白，绝不溢出到屏幕外
+        val artworkSize = minOf(maxArtwork, maxHeight * 0.54f).coerceAtLeast(96.dp)
+        val artworkShape = RoundedCornerShape(16.dp)
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .heightIn(min = maxHeight)
-                .padding(horizontal = horizontalPadding, vertical = 8.dp),
+                .padding(horizontal = horizontalPadding, vertical = 6.dp),
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f, fill = false))
+            // 封面：单独一块面板，四周内边距完全相同
+            Box(
+                modifier = Modifier
+                    .glassPanel(brush, panelShape)
+                    .padding(12.dp),
+            ) {
                 ArtworkImage(
                     artwork = song.artwork,
-                    shape = shape,
+                    shape = artworkShape,
                     placeholderText = song.title,
-                    placeholderIconColor = Color.White.copy(alpha = 0.5f),
+                    placeholderIconColor = colors.secondaryLabel,
                     modifier = Modifier
                         .size(artworkSize)
-                        .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black),
-                )
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = song.title,
-                    style = AppTheme.typography.title2,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = song.artist,
-                    style = AppTheme.typography.body,
-                    color = Color.White.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                        .shadow(10.dp, artworkShape, ambientColor = Color.Black, spotColor = Color.Black),
                 )
             }
 
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = song.title,
+                style = AppTheme.typography.title2,
+                color = colors.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = song.artist,
+                style = AppTheme.typography.body,
+                color = colors.secondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(16.dp))
+
+            // 控制：更紧凑的一块面板
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(brush, panelShape)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 ProgressSlider(
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
                     onSeek = viewModel::seekTo,
                 )
-                Spacer(Modifier.height(4.dp))
                 TransportControls(
                     state = state,
                     viewModel = viewModel,
                     onOpenQueue = onOpenQueue,
+                    compact = true,
                 )
-                Spacer(Modifier.height(4.dp))
                 PageIndicator(
                     pagerState = pagerState,
                     onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
                 )
             }
+            Spacer(Modifier.weight(1f, fill = false))
         }
     }
+}
+
+/** 半透明面板：底色来自封面主色，外圈一层很淡的描边，看着像玻璃而不是纯色块 */
+@Composable
+private fun Modifier.glassPanel(brush: Brush, shape: Shape): Modifier {
+    val border = if (AppTheme.colors.isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color.Black.copy(alpha = 0.11f)
+    }
+    return this
+        .clip(shape)
+        .background(brush)
+        .border(0.5.dp, border, shape)
+}
+
+/**
+ * 取封面主色：让 Coil 加载一张 24x24 的缩略图，逐像素求平均。
+ * 失败或没有封面时退回一个中性深灰，不至于闪一下纯黑。
+ */
+@Composable
+private fun rememberArtworkTint(song: Song): Color {
+    val context = LocalContext.current
+    var tint by remember(song.id) { mutableStateOf(Color(0xFF2E2E33)) }
+    LaunchedEffect(song.artwork) {
+        val artwork = song.artwork ?: return@LaunchedEffect
+        val request = ImageRequest.Builder(context)
+            .data(artwork)
+            .size(24)
+            .allowHardware(false)
+            .build()
+        val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
+        val drawable = (result as? SuccessResult)?.drawable ?: return@LaunchedEffect
+        val bitmap = runCatching { drawable.toBitmap(24, 24) }.getOrNull() ?: return@LaunchedEffect
+        tint = averageColor(bitmap)
+    }
+    return tint
+}
+
+private fun averageColor(bitmap: Bitmap): Color {
+    var red = 0L
+    var green = 0L
+    var blue = 0L
+    var count = 0
+    for (y in 0 until bitmap.height) {
+        for (x in 0 until bitmap.width) {
+            val pixel = bitmap.getPixel(x, y)
+            red += (pixel shr 16) and 0xFF
+            green += (pixel shr 8) and 0xFF
+            blue += pixel and 0xFF
+            count++
+        }
+    }
+    if (count == 0) return Color(0xFF2E2E33)
+    return Color((red / count).toInt(), (green / count).toInt(), (blue / count).toInt())
 }
 
 @Composable
@@ -356,35 +465,41 @@ private fun TransportControls(
     state: PlaybackState,
     viewModel: PlayerViewModel,
     onOpenQueue: () -> Unit,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val accent = AppTheme.colors.accent
+    val playSize = if (compact) 58.dp else 72.dp
+    val playIcon = if (compact) 28.dp else 34.dp
+    val sideIcon = if (compact) 22.dp else 24.dp
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        PlayModeButton(mode = state.playMode, onSelect = viewModel::setPlayMode)
-        TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), viewModel::previous)
+        PlayModeButton(mode = state.playMode, onSelect = viewModel::setPlayMode, iconSize = sideIcon)
+        TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), viewModel::previous, sideIcon)
         FilledIconButton(
             onClick = viewModel::togglePlayPause,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = accent,
                 contentColor = Color.White,
             ),
-            modifier = Modifier.size(72.dp),
+            modifier = Modifier.size(playSize),
         ) {
             Icon(
                 imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = stringResource(if (state.isPlaying) R.string.action_pause else R.string.action_play),
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(playIcon),
             )
         }
-        TransportButton(Icons.Rounded.SkipNext, stringResource(R.string.action_next), viewModel::next)
+        TransportButton(Icons.Rounded.SkipNext, stringResource(R.string.action_next), viewModel::next, sideIcon)
         ModeButton(
             icon = QueueMusicIcon,
             description = stringResource(R.string.action_queue),
             active = false,
             onClick = onOpenQueue,
+            iconSize = sideIcon,
         )
     }
 }
@@ -413,15 +528,19 @@ private fun PlayMode.label(): String = stringResource(
  * 选一项、点外部或按返回键都会收起。
  */
 @Composable
-private fun PlayModeButton(mode: PlayMode, onSelect: (PlayMode) -> Unit) {
+private fun PlayModeButton(
+    mode: PlayMode,
+    onSelect: (PlayMode) -> Unit,
+    iconSize: Dp = 24.dp,
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(44.dp)) {
             Icon(
                 imageVector = mode.icon(),
                 contentDescription = stringResource(R.string.action_play_mode) + "：" + mode.label(),
-                tint = if (mode == PlayMode.SEQUENTIAL) Color.White.copy(alpha = 0.75f) else AppTheme.colors.accent,
-                modifier = Modifier.size(24.dp),
+                tint = if (mode == PlayMode.SEQUENTIAL) AppTheme.colors.secondaryLabel else AppTheme.colors.accent,
+                modifier = Modifier.size(iconSize),
             )
         }
         if (expanded) {
@@ -524,9 +643,10 @@ private fun TransportButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     onClick: () -> Unit,
+    iconSize: Dp = 24.dp,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(56.dp)) {
-        Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(32.dp))
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        Icon(icon, contentDescription = description, tint = AppTheme.colors.label, modifier = Modifier.size(iconSize + 4.dp))
     }
 }
 
@@ -536,13 +656,14 @@ private fun ModeButton(
     description: String,
     active: Boolean,
     onClick: () -> Unit,
+    iconSize: Dp = 24.dp,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
         Icon(
             imageVector = icon,
             contentDescription = description,
-            tint = if (active) AppTheme.colors.accent else Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.size(24.dp),
+            tint = if (active) AppTheme.colors.accent else AppTheme.colors.secondaryLabel,
+            modifier = Modifier.size(iconSize),
         )
     }
 }
@@ -567,28 +688,38 @@ private fun PageIndicator(pagerState: PagerState, onSelect: (Int) -> Unit) {
                     Modifier
                         .size(width = width, height = 6.dp)
                         .clip(CircleShape)
-                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.35f)),
+                        .background(if (selected) AppTheme.colors.label else AppTheme.colors.tertiaryLabel),
                 )
             }
         }
     }
 }
 
+/**
+ * 歌词页：歌词 + 底部一条极简进度条。
+ *
+ * 列表上下留白对称（顶部让出顶栏高度，底部让出同高的进度条区），
+ * 所以歌词不会顶到屏幕上沿、也不会铺到屏幕最底下。
+ */
 @Composable
 private fun LyricsPage(
     state: PlaybackState,
     lyricsState: LyricsUiState,
     viewModel: PlayerViewModel,
 ) {
-    Column(Modifier.fillMaxSize()) {
+    // 歌词页的进度条做成一枚悬浮的深色毛玻璃卡片：模糊它背后的歌词
+    val hazeState = remember { HazeState() }
+
+    Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxSize()
+                .padding(bottom = LyricsBottomBarHeight)
+                .haze(hazeState),
         ) {
             when (lyricsState) {
                 LyricsUiState.Loading -> CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.8f),
+                    color = AppTheme.colors.secondaryLabel,
                     modifier = Modifier.align(Alignment.Center),
                 )
                 LyricsUiState.None -> NoLyrics(
@@ -599,12 +730,126 @@ private fun LyricsPage(
                     lyrics = lyricsState.lyrics,
                     positionMs = state.positionMs,
                     onSeek = viewModel::seekTo,
+                    bottomInset = LyricsBottomBarHeight,
                 )
             }
             EdgeFade(alignTop = true)
-            EdgeFade(alignTop = false)
         }
-        CompactTransport(state = state, viewModel = viewModel)
+
+        MiniProgressCard(
+            positionMs = state.positionMs,
+            durationMs = state.durationMs,
+            onSeek = viewModel::seekTo,
+            hazeState = hazeState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/** 歌词列表要给底部浮层让出的高度 */
+private val LyricsBottomBarHeight = 96.dp
+
+/** 深色毛玻璃：背景是黑色 + 一层很淡的白色着色，模糊半径和主题玻璃一致 */
+@Composable
+private fun darkGlassStyle(): HazeStyle = HazeStyle(
+    backgroundColor = if (AppTheme.colors.isDark) Color.Black else Color.White,
+    tint = HazeTint(if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.55f)),
+    blurRadius = 24.dp,
+    noiseFactor = 0f,
+    fallbackTint = HazeTint(if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.62f)),
+)
+
+/**
+ * 悬浮的深色毛玻璃进度条卡片：细线 + 两端时间，拖动即 seek。
+ * 样式和数据库底部的迷你播放条同一套语言（圆角 + 模糊 + 半透明描边 + 投影）。
+ */
+@Composable
+private fun MiniProgressCard(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    hazeState: HazeState,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableStateOf(0f) }
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val played = if (dragging) dragFraction else (positionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                14.dp,
+                shape,
+                ambientColor = Color.Black.copy(alpha = 0.35f),
+                spotColor = Color.Black.copy(alpha = 0.35f),
+            )
+            .clip(shape)
+            .hazeChild(state = hazeState, style = darkGlassStyle())
+            .border(0.5.dp, if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.12f), shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        val colors = AppTheme.colors
+        val trackColor = if (colors.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.14f)
+        val playedColor = colors.label
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(18.dp)
+                .pointerInput(safeDuration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            onSeek((dragFraction * safeDuration).toLong())
+                            dragging = false
+                        },
+                        onDragCancel = { dragging = false },
+                    )
+                },
+        ) {
+            val trackHeight = 3.dp.toPx()
+            val y = (size.height - trackHeight) / 2f
+            val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(0f, y),
+                size = Size(size.width, trackHeight),
+                cornerRadius = radius,
+            )
+            drawRoundRect(
+                color = playedColor,
+                topLeft = Offset(0f, y),
+                size = Size(size.width * played, trackHeight),
+                cornerRadius = radius,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = formatDuration((played * safeDuration).toLong()),
+                style = AppTheme.typography.caption,
+                color = AppTheme.colors.secondaryLabel,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = formatDuration(durationMs),
+                style = AppTheme.typography.caption,
+                color = AppTheme.colors.secondaryLabel,
+            )
+        }
     }
 }
 
@@ -616,6 +861,7 @@ private fun SyncedLyrics(
     lyrics: Lyrics,
     positionMs: Long,
     onSeek: (Long) -> Unit,
+    bottomInset: Dp,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -647,15 +893,17 @@ private fun SyncedLyrics(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 可见区域已经扣掉底部进度条，当前行落在它的正中偏下一点
+        val visible = (maxHeight - bottomInset).coerceAtLeast(80.dp)
         val verticalPadding = if (lyrics.synced) {
-            (maxHeight / 2 - 24.dp).coerceAtLeast(24.dp)
+            (visible / 2 + 8.dp).coerceAtLeast(24.dp)
         } else {
             24.dp
         }
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 32.dp, vertical = verticalPadding),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             itemsIndexed(lyrics.lines, key = { index, _ -> index }) { index, line ->
@@ -701,7 +949,7 @@ private fun SyncedLyrics(
                 Text(
                     text = stringResource(R.string.lyrics_back_to_current),
                     style = AppTheme.typography.footnote,
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = AppTheme.colors.label,
                 )
             }
         }
@@ -740,6 +988,14 @@ private suspend fun LazyListState.smoothScrollToItem(index: Int) {
     }
 }
 
+/**
+ * 一行歌词。当前行放大加粗明显跳出，越远越淡，视线自然落在中间那句上。
+ */
+/** 歌词基色：深色模式白字，浅色模式用主题主文字色 */
+@Composable
+private fun lyricBaseColor(): Color =
+    if (AppTheme.colors.isDark) Color.White else AppTheme.colors.label
+
 @Composable
 private fun LyricRow(
     line: LyricLine,
@@ -748,20 +1004,19 @@ private fun LyricRow(
     clickable: Boolean,
     onClick: () -> Unit,
 ) {
-    // 离当前行越远越淡，视线自然落在中间那一句上
     val targetAlpha = when {
         isCurrent -> 1f
-        distance <= 1 -> 0.62f
-        distance <= 3 -> 0.42f
-        else -> 0.26f
+        distance <= 1 -> 0.58f
+        distance <= 3 -> 0.38f
+        else -> 0.22f
     }
     val color by animateColorAsState(
-        targetValue = Color.White.copy(alpha = targetAlpha),
+        targetValue = lyricBaseColor().copy(alpha = targetAlpha),
         animationSpec = tween(260, easing = FastOutSlowInEasing),
         label = "lyricColor",
     )
     val size by animateFloatAsState(
-        targetValue = if (isCurrent) 19f else 15f,
+        targetValue = if (isCurrent) 22f else if (distance <= 1) 15.5f else 14.5f,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "lyricSize",
     )
@@ -769,8 +1024,8 @@ private fun LyricRow(
         text = line.text,
         color = color,
         fontSize = size.sp,
-        lineHeight = (size * 1.45f).sp,
-        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+        lineHeight = (size * 1.42f).sp,
+        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
         textAlign = TextAlign.Center,
         modifier = Modifier
             .fillMaxWidth()
@@ -788,20 +1043,20 @@ private fun NoLyrics(onReload: () -> Unit, modifier: Modifier = Modifier) {
         Icon(
             imageVector = Icons.Rounded.Lyrics,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.5f),
+            tint = AppTheme.colors.tertiaryLabel,
             modifier = Modifier.size(44.dp),
         )
         Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.lyrics_empty_title),
             style = AppTheme.typography.title3,
-            color = Color.White.copy(alpha = 0.9f),
+            color = AppTheme.colors.label,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = stringResource(R.string.lyrics_empty_hint),
             style = AppTheme.typography.footnote,
-            color = Color.White.copy(alpha = 0.5f),
+            color = AppTheme.colors.secondaryLabel,
             textAlign = TextAlign.Center,
         )
         TextButton(onClick = onReload) {
@@ -811,76 +1066,44 @@ private fun NoLyrics(onReload: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CompactTransport(state: PlaybackState, viewModel: PlayerViewModel) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 6.dp),
-    ) {
-        ProgressSlider(
-            positionMs = state.positionMs,
-            durationMs = state.durationMs,
-            onSeek = viewModel::seekTo,
-        )
-        Row(
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            IconButton(onClick = viewModel::previous, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), tint = Color.White, modifier = Modifier.size(28.dp))
-            }
-            Spacer(Modifier.size(20.dp))
-            FilledIconButton(
-                onClick = viewModel::togglePlayPause,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = AppTheme.colors.accent,
-                    contentColor = Color.White,
-                ),
-                modifier = Modifier.size(56.dp),
-            ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = stringResource(if (state.isPlaying) R.string.action_pause else R.string.action_play),
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-            Spacer(Modifier.size(20.dp))
-            IconButton(onClick = viewModel::next, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.SkipNext, stringResource(R.string.action_next), tint = Color.White, modifier = Modifier.size(28.dp))
-            }
-        }
-    }
-}
-
-@Composable
 private fun BoxScope.EdgeFade(alignTop: Boolean) {
+    // 渐变要跟着主题走：深色用黑、浅色用白，否则浅色主题下顶部会糊一条脏灰边
+    val shade = if (AppTheme.colors.isDark) Color.Black else Color.White
     val brush = if (alignTop) {
-        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent))
+        Brush.verticalGradient(listOf(shade.copy(alpha = 0.42f), Color.Transparent))
     } else {
-        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)))
+        Brush.verticalGradient(listOf(Color.Transparent, shade.copy(alpha = 0.42f)))
     }
     Box(
         Modifier
             .align(if (alignTop) Alignment.TopCenter else Alignment.BottomCenter)
             .fillMaxWidth()
-            .height(48.dp)
+            .height(56.dp)
             .background(brush),
     )
 }
 
-/** 背景：当前封面放大后重度模糊再压暗；没有封面时用歌曲生成的深色渐变。 */
+/**
+ * 背景：当前封面放大后重度模糊，再按主题压暗或提亮。
+ * 深色模式压暗成黑底，浅色模式提亮成米白底 —— 播放页的背景会跟着主题走，不再是永远的深色。
+ */
 @Composable
 private fun BlurredArtworkBackground(song: Song) {
     val context = LocalContext.current
-    val base = remember(song.id) {
-        Color.hsv(((song.id * 37) % 360).toFloat(), 0.32f, 0.2f)
+    val colors = AppTheme.colors
+    val dark = colors.isDark
+    val base = remember(song.id, dark) {
+        Color.hsv(
+            ((song.id * 37) % 360).toFloat(),
+            if (dark) 0.32f else 0.16f,
+            if (dark) 0.2f else 0.95f,
+        )
     }
+    val bottom = if (dark) Color(0xFF101012) else colors.background
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(base, Color(0xFF101012)))),
+            .background(Brush.verticalGradient(listOf(base, bottom))),
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val request = remember(song.artwork) {
@@ -895,38 +1118,44 @@ private fun BlurredArtworkBackground(song: Song) {
                     .graphicsLayer {
                         scaleX = 1.5f
                         scaleY = 1.5f
-                        alpha = 0.85f
+                        alpha = if (dark) 0.85f else 0.28f
                     }
                     .blur(72.dp, BlurredEdgeTreatment.Unbounded),
+            )
+        }
+        val scrim = if (dark) {
+            listOf(
+                Color.Black.copy(alpha = 0.52f),
+                Color.Black.copy(alpha = 0.64f),
+                Color.Black.copy(alpha = 0.86f),
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.66f),
+                Color.White.copy(alpha = 0.80f),
+                Color.White.copy(alpha = 0.94f),
             )
         }
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.52f),
-                            Color.Black.copy(alpha = 0.64f),
-                            Color.Black.copy(alpha = 0.86f),
-                        ),
-                    ),
-                ),
+                .background(Brush.verticalGradient(scrim)),
         )
     }
 }
 
-/** 播放页背景是深色的：显示期间把状态栏、导航栏图标改成白色，关闭后恢复。 */
+/** 播放页背景跟随主题：深色用白图标，浅色用深图标 */
 @Composable
 private fun LightSystemBarIcons() {
     val view = LocalView.current
-    DisposableEffect(view) {
+    val dark = AppTheme.colors.isDark
+    DisposableEffect(view, dark) {
         val window = (view.context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val prevStatus = controller?.isAppearanceLightStatusBars
         val prevNav = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
+        controller?.isAppearanceLightStatusBars = !dark
+        controller?.isAppearanceLightNavigationBars = !dark
         onDispose {
             if (controller != null && prevStatus != null && prevNav != null) {
                 controller.isAppearanceLightStatusBars = prevStatus

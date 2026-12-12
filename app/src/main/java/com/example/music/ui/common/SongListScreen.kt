@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,9 @@ private const val FIXED_ITEMS = 2
  * @param showIndex 是否按拼音首字母分组，并显示右侧 A–Z 索引条（不要和 [headerItems] 同时用）
  * @param actionContext 决定"删除"的含义：从手机删除，或从歌单移除
  * @param navActions 顶栏右侧的额外按钮（非多选模式下显示）
+ * @param selectionState 由调用方持有的多选状态；传进来之后，调用方可以在顶栏放一个按钮，
+ *                       把它的值设成空集合就能直接进入多选模式（标题右侧的"批量操作"）。
+ *                       不传则由页面自己管理（长按菜单里的"多选"照旧可用）。
  * @param headerItems 插在按钮和歌曲之间的内容，例如歌单的"添加歌曲"
  * @param emptyContent 列表为空时显示的内容
  */
@@ -70,6 +74,7 @@ fun SongListScreen(
     showIndex: Boolean = false,
     actionContext: SongActionContext = SongActionContext.Library,
     navActions: @Composable RowScope.() -> Unit = {},
+    selectionState: MutableState<Set<Long>?>? = null,
     headerItems: LazyListScope.() -> Unit = {},
     emptyContent: @Composable () -> Unit = {
         EmptyState(icon = Icons.Rounded.MusicOff, title = stringResource(R.string.empty_list))
@@ -80,7 +85,8 @@ fun SongListScreen(
     val scope = rememberCoroutineScope()
 
     // 多选模式：null 表示未进入；否则为已选中的歌曲 ID
-    var selection by rememberSaveable { mutableStateOf<Set<Long>?>(null) }
+    val internalSelection = rememberSaveable { mutableStateOf<Set<Long>?>(null) }
+    var selection by (selectionState ?: internalSelection)
     val selecting = selection != null
     val actions = rememberSongActions(actionContext, onSelect = { song -> selection = setOf(song.id) })
     BackHandler(enabled = selecting) { selection = null }
@@ -189,8 +195,11 @@ fun SongListScreen(
                     item(key = "__empty") { emptyContent() }
                 }
                 else -> {
-                    item(key = "__buttons", contentType = "buttons") {
-                        PlayShuffleButtons(onPlay = { onPlay(0) }, onShuffle = onShuffle)
+                    // 多选模式下把"播放/随机播放"收起来，和市面 App 的行为一致
+                    if (!selecting) {
+                        item(key = "__buttons", contentType = "buttons") {
+                            PlayShuffleButtons(onPlay = { onPlay(0) }, onShuffle = onShuffle)
+                        }
                     }
                     headerItems()
                     if (showIndex) {

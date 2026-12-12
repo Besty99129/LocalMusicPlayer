@@ -47,9 +47,9 @@ fun ProgressSlider(
             },
             valueRange = 0f..duration.toFloat(),
             colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.24f),
+                thumbColor = AppTheme.colors.label,
+                activeTrackColor = AppTheme.colors.label,
+                inactiveTrackColor = AppTheme.colors.tertiaryLabel.copy(alpha = 0.45f),
                 activeTickColor = Color.Transparent,
                 inactiveTickColor = Color.Transparent,
             ),
@@ -62,13 +62,13 @@ fun ProgressSlider(
             Text(
                 text = formatDuration(shown.toLong()),
                 style = AppTheme.typography.caption,
-                color = Color.White.copy(alpha = 0.66f),
+                color = AppTheme.colors.secondaryLabel,
             )
             Spacer(Modifier.weight(1f))
             Text(
                 text = formatDuration(durationMs),
                 style = AppTheme.typography.caption,
-                color = Color.White.copy(alpha = 0.66f),
+                color = AppTheme.colors.secondaryLabel,
             )
         }
     }

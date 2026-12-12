@@ -6,7 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -46,6 +51,7 @@ import com.example.music.core.prefs.SettingsRepository
 import com.example.music.core.prefs.ThemeMode
 import com.example.music.ui.components.GroupedSection
 import com.example.music.ui.components.Chevron
+import com.example.music.ui.components.NavIconButton
 import com.example.music.ui.update.UpdateViewModel
 import com.example.music.update.CheckState
 import com.example.music.ui.components.LargeTitleScreen
@@ -70,6 +76,18 @@ fun SettingsScreen(
     val minDuration by viewModel.minDurationSec.collectAsStateWithLifecycle()
     val appearance by viewModel.appearance.collectAsStateWithLifecycle()
     val updateCheck by updateViewModel.checkState.collectAsStateWithLifecycle()
+    val scanFolders by viewModel.scanFolders.collectAsStateWithLifecycle()
+    val indexedCount by viewModel.indexedCount.collectAsStateWithLifecycle()
+
+    // 选择要额外扫描的文件夹：系统媒体库不管的目录，由 App 自己遍历后交给系统收录。
+    // 存的是 SAF 树 URI —— Android 11+ 下拿不到目录的 File 列举权限，只能靠这个授权遍历。
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        viewModel.addScanFolder(uri.toString())
+    }
 
     // 从系统设置页回来时刷新电池优化状态
     var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
@@ -148,6 +166,51 @@ fun SettingsScreen(
                                 color = colors.secondaryLabel,
                             )
                         }
+                    },
+                )
+            }
+        }
+
+        item(key = "scan_folders") {
+            GroupedSection(
+                header = stringResource(R.string.settings_section_scan_folders),
+                footer = stringResource(R.string.settings_scan_folders_footer),
+            ) {
+                scanFolders.forEach { entry ->
+                    val (name, relative) = scanFolderLabel(entry)
+                    ListRow(
+                        title = name,
+                        subtitle = relative,
+                        onClick = null,
+                        showDivider = true,
+                        trailing = {
+                            NavIconButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.settings_remove_folder),
+                                onClick = { viewModel.removeScanFolder(entry) },
+                            )
+                        },
+                    )
+                }
+                indexedCount?.let { count ->
+                    ListRow(
+                        title = stringResource(R.string.settings_indexed_result, count),
+                        onClick = null,
+                        showDivider = true,
+                    )
+                }
+                ListRow(
+                    title = stringResource(R.string.settings_add_scan_folder),
+                    titleColor = colors.accent,
+                    onClick = { pickFolder.launch(null) },
+                    showDivider = false,
+                    leading = {
+                        Icon(
+                            Icons.Rounded.CreateNewFolder,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(22.dp),
+                        )
                     },
                 )
             }
@@ -319,6 +382,19 @@ private fun <T> SegmentedControl(
             )
         }
     }
+}
+
+/**
+ * 把存下来的 SAF 树 URI 转成「文件夹名 + 内部存储里的相对路径」用于显示。
+ * content://com.android.externalstorage.documents/tree/primary%3AMyMusic
+ *   → primary:MyMusic → ("MyMusic", "MyMusic")
+ */
+private fun scanFolderLabel(entry: String): Pair<String, String> {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(entry)) }.getOrNull()
+        ?: return entry to ""
+    val relative = docId.substringAfter(':', "").trim('/')
+    val name = relative.substringAfterLast('/').ifEmpty { docId.substringAfter(':') }
+    return name.ifEmpty { docId } to relative
 }
 
 private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
