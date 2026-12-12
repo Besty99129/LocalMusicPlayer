@@ -244,7 +244,7 @@ private fun PlayerTopBar(
     onBack: () -> Unit,
     onToggleLyrics: () -> Unit,
 ) {
-    val accent = AppTheme.colors.accent
+    val colors = AppTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -257,7 +257,7 @@ private fun PlayerTopBar(
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = stringResource(R.string.action_collapse),
-                tint = Color.White,
+                tint = colors.label,
                 modifier = Modifier.size(28.dp),
             )
         }
@@ -270,13 +270,13 @@ private fun PlayerTopBar(
             Text(
                 text = stringResource(if (page == 0) R.string.now_playing else R.string.lyrics),
                 style = AppTheme.typography.caption,
-                color = Color.White.copy(alpha = 0.6f),
+                color = colors.secondaryLabel,
                 maxLines = 1,
             )
             Text(
                 text = song.title,
                 style = AppTheme.typography.subhead,
-                color = Color.White,
+                color = colors.label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -287,7 +287,7 @@ private fun PlayerTopBar(
                 contentDescription = stringResource(
                     if (page == 0) R.string.action_show_lyrics else R.string.action_show_cover,
                 ),
-                tint = if (page == 1) accent else Color.White.copy(alpha = 0.85f),
+                tint = if (page == 1) colors.accent else colors.secondaryLabel,
             )
         }
     }
@@ -300,10 +300,10 @@ private fun PlayerTopBar(
  * 所以歌词页底部就是"一条进度条"，不会空出一大块，也不会和歌词打架。
  */
 /**
- * 封面页：封面 + 歌名 +（进度条 → 播放控制 → 页指示器）。
+ * 封面页：封面面板 →（歌名、歌手）→ 控制面板。
  *
- * 上下两块都做成毛玻璃面板，底色取自封面主色（淡化成半透明），
- * 这样面板颜色从封面自然过渡到深色背景，不会像贴了两块纯色板。
+ * 封面单独一块玻璃面板（四周内边距相等，像装裱），歌名和歌手放在两块面板之间的
+ * 背景上，下面那块控制面板做得更紧凑一些。
  */
 @Composable
 private fun CoverPage(
@@ -314,34 +314,38 @@ private fun CoverPage(
     onOpenQueue: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val colors = AppTheme.colors
     val tint = rememberArtworkTint(song)
     val panelShape = RoundedCornerShape(22.dp)
     val brush = Brush.verticalGradient(
-        listOf(tint.copy(alpha = 0.46f), tint.copy(alpha = 0.18f)),
+        if (colors.isDark) {
+            listOf(tint.copy(alpha = 0.46f), tint.copy(alpha = 0.16f))
+        } else {
+            // 浅色背景上用"白玻璃 + 一点封面色"，否则面板和背景糊成一片
+            listOf(Color.White.copy(alpha = 0.88f), tint.copy(alpha = 0.20f))
+        },
     )
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalPadding = 16.dp
-        val maxArtwork = (maxWidth - horizontalPadding * 2).coerceAtLeast(80.dp)
-        // 上下两块面板 + 中间留白大约占 300dp，剩下的给封面
-        val artworkSize = (maxHeight - 300.dp).coerceIn(112.dp, maxArtwork)
+        val maxArtwork = (maxWidth - horizontalPadding * 2 - 24.dp).coerceAtLeast(80.dp)
+        // 上下面板 + 歌名区 + 间距大约占 272dp，剩下的给封面
+        val artworkSize = (maxHeight - 272.dp).coerceIn(112.dp, maxArtwork)
         val artworkShape = RoundedCornerShape(16.dp)
         val scrollState = rememberScrollState()
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
                 .heightIn(min = maxHeight)
                 .padding(horizontal = horizontalPadding, vertical = 8.dp),
         ) {
-            // 上：封面 + 歌名 + 歌手
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+            // 封面：单独一块面板，四周内边距完全相同
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .glassPanel(brush, panelShape)
                     .padding(12.dp),
             ) {
@@ -349,50 +353,50 @@ private fun CoverPage(
                     artwork = song.artwork,
                     shape = artworkShape,
                     placeholderText = song.title,
-                    placeholderIconColor = Color.White.copy(alpha = 0.5f),
+                    placeholderIconColor = colors.secondaryLabel,
                     modifier = Modifier
                         .size(artworkSize)
                         .shadow(10.dp, artworkShape, ambientColor = Color.Black, spotColor = Color.Black),
                 )
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = song.title,
-                    style = AppTheme.typography.title2,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = song.artist,
-                    style = AppTheme.typography.body,
-                    color = Color.White.copy(alpha = 0.66f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(10.dp))
             }
 
-            // 下：进度条 + 播放控制 + 页指示器
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = song.title,
+                style = AppTheme.typography.title2,
+                color = colors.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = song.artist,
+                style = AppTheme.typography.body,
+                color = colors.secondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(18.dp))
+
+            // 控制：更紧凑的一块面板
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
                     .glassPanel(brush, panelShape)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 ProgressSlider(
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
                     onSeek = viewModel::seekTo,
                 )
-                Spacer(Modifier.height(2.dp))
                 TransportControls(
                     state = state,
                     viewModel = viewModel,
                     onOpenQueue = onOpenQueue,
+                    compact = true,
                 )
-                Spacer(Modifier.height(2.dp))
                 PageIndicator(
                     pagerState = pagerState,
                     onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
@@ -402,11 +406,19 @@ private fun CoverPage(
     }
 }
 
-/** 半透明面板：底色来自封面主色，外圈一层很淡的白边，看着像玻璃而不是纯色块 */
-private fun Modifier.glassPanel(brush: Brush, shape: Shape): Modifier = this
-    .clip(shape)
-    .background(brush)
-    .border(0.5.dp, Color.White.copy(alpha = 0.12f), shape)
+/** 半透明面板：底色来自封面主色，外圈一层很淡的描边，看着像玻璃而不是纯色块 */
+@Composable
+private fun Modifier.glassPanel(brush: Brush, shape: Shape): Modifier {
+    val border = if (AppTheme.colors.isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color.Black.copy(alpha = 0.06f)
+    }
+    return this
+        .clip(shape)
+        .background(brush)
+        .border(0.5.dp, border, shape)
+}
 
 /**
  * 取封面主色：让 Coil 加载一张 24x24 的缩略图，逐像素求平均。
@@ -454,36 +466,41 @@ private fun TransportControls(
     state: PlaybackState,
     viewModel: PlayerViewModel,
     onOpenQueue: () -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val accent = AppTheme.colors.accent
+    val playSize = if (compact) 58.dp else 72.dp
+    val playIcon = if (compact) 28.dp else 34.dp
+    val sideIcon = if (compact) 22.dp else 24.dp
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth(),
     ) {
-        PlayModeButton(mode = state.playMode, onSelect = viewModel::setPlayMode)
-        TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), viewModel::previous)
+        PlayModeButton(mode = state.playMode, onSelect = viewModel::setPlayMode, iconSize = sideIcon)
+        TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), viewModel::previous, sideIcon)
         FilledIconButton(
             onClick = viewModel::togglePlayPause,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = accent,
                 contentColor = Color.White,
             ),
-            modifier = Modifier.size(72.dp),
+            modifier = Modifier.size(playSize),
         ) {
             Icon(
                 imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = stringResource(if (state.isPlaying) R.string.action_pause else R.string.action_play),
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(playIcon),
             )
         }
-        TransportButton(Icons.Rounded.SkipNext, stringResource(R.string.action_next), viewModel::next)
+        TransportButton(Icons.Rounded.SkipNext, stringResource(R.string.action_next), viewModel::next, sideIcon)
         ModeButton(
             icon = QueueMusicIcon,
             description = stringResource(R.string.action_queue),
             active = false,
             onClick = onOpenQueue,
+            iconSize = sideIcon,
         )
     }
 }
@@ -512,15 +529,19 @@ private fun PlayMode.label(): String = stringResource(
  * 选一项、点外部或按返回键都会收起。
  */
 @Composable
-private fun PlayModeButton(mode: PlayMode, onSelect: (PlayMode) -> Unit) {
+private fun PlayModeButton(
+    mode: PlayMode,
+    onSelect: (PlayMode) -> Unit,
+    iconSize: Dp = 24.dp,
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(44.dp)) {
             Icon(
                 imageVector = mode.icon(),
                 contentDescription = stringResource(R.string.action_play_mode) + "：" + mode.label(),
-                tint = if (mode == PlayMode.SEQUENTIAL) Color.White.copy(alpha = 0.75f) else AppTheme.colors.accent,
-                modifier = Modifier.size(24.dp),
+                tint = if (mode == PlayMode.SEQUENTIAL) AppTheme.colors.secondaryLabel else AppTheme.colors.accent,
+                modifier = Modifier.size(iconSize),
             )
         }
         if (expanded) {
@@ -623,9 +644,10 @@ private fun TransportButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     onClick: () -> Unit,
+    iconSize: Dp = 24.dp,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(56.dp)) {
-        Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(32.dp))
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        Icon(icon, contentDescription = description, tint = AppTheme.colors.label, modifier = Modifier.size(iconSize + 4.dp))
     }
 }
 
@@ -635,13 +657,14 @@ private fun ModeButton(
     description: String,
     active: Boolean,
     onClick: () -> Unit,
+    iconSize: Dp = 24.dp,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
         Icon(
             imageVector = icon,
             contentDescription = description,
-            tint = if (active) AppTheme.colors.accent else Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.size(24.dp),
+            tint = if (active) AppTheme.colors.accent else AppTheme.colors.secondaryLabel,
+            modifier = Modifier.size(iconSize),
         )
     }
 }
@@ -666,7 +689,7 @@ private fun PageIndicator(pagerState: PagerState, onSelect: (Int) -> Unit) {
                     Modifier
                         .size(width = width, height = 6.dp)
                         .clip(CircleShape)
-                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.35f)),
+                        .background(if (selected) AppTheme.colors.label else AppTheme.colors.tertiaryLabel),
                 )
             }
         }
@@ -697,7 +720,7 @@ private fun LyricsPage(
         ) {
             when (lyricsState) {
                 LyricsUiState.Loading -> CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.8f),
+                    color = AppTheme.colors.secondaryLabel,
                     modifier = Modifier.align(Alignment.Center),
                 )
                 LyricsUiState.None -> NoLyrics(
@@ -732,11 +755,11 @@ private val LyricsBottomBarHeight = 96.dp
 /** 深色毛玻璃：背景是黑色 + 一层很淡的白色着色，模糊半径和主题玻璃一致 */
 @Composable
 private fun darkGlassStyle(): HazeStyle = HazeStyle(
-    backgroundColor = Color.Black,
-    tint = HazeTint(Color.White.copy(alpha = 0.10f)),
+    backgroundColor = if (AppTheme.colors.isDark) Color.Black else Color.White,
+    tint = HazeTint(if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.55f)),
     blurRadius = 24.dp,
     noiseFactor = 0f,
-    fallbackTint = HazeTint(Color.White.copy(alpha = 0.14f)),
+    fallbackTint = HazeTint(if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.62f)),
 )
 
 /**
@@ -769,9 +792,12 @@ private fun MiniProgressCard(
             )
             .clip(shape)
             .hazeChild(state = hazeState, style = darkGlassStyle())
-            .border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
+            .border(0.5.dp, if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.07f), shape)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
+        val colors = AppTheme.colors
+        val trackColor = if (colors.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.14f)
+        val playedColor = colors.label
         Canvas(
             Modifier
                 .fillMaxWidth()
@@ -797,13 +823,13 @@ private fun MiniProgressCard(
             val y = (size.height - trackHeight) / 2f
             val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.20f),
+                color = trackColor,
                 topLeft = Offset(0f, y),
                 size = Size(size.width, trackHeight),
                 cornerRadius = radius,
             )
             drawRoundRect(
-                color = Color.White,
+                color = playedColor,
                 topLeft = Offset(0f, y),
                 size = Size(size.width * played, trackHeight),
                 cornerRadius = radius,
@@ -816,13 +842,13 @@ private fun MiniProgressCard(
             Text(
                 text = formatDuration((played * safeDuration).toLong()),
                 style = AppTheme.typography.caption,
-                color = Color.White.copy(alpha = 0.60f),
+                color = AppTheme.colors.secondaryLabel,
             )
             Spacer(Modifier.weight(1f))
             Text(
                 text = formatDuration(durationMs),
                 style = AppTheme.typography.caption,
-                color = Color.White.copy(alpha = 0.60f),
+                color = AppTheme.colors.secondaryLabel,
             )
         }
     }
@@ -924,7 +950,7 @@ private fun SyncedLyrics(
                 Text(
                     text = stringResource(R.string.lyrics_back_to_current),
                     style = AppTheme.typography.footnote,
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = AppTheme.colors.label,
                 )
             }
         }
@@ -966,6 +992,11 @@ private suspend fun LazyListState.smoothScrollToItem(index: Int) {
 /**
  * 一行歌词。当前行放大加粗明显跳出，越远越淡，视线自然落在中间那句上。
  */
+/** 歌词基色：深色模式白字，浅色模式用主题主文字色 */
+@Composable
+private fun lyricBaseColor(): Color =
+    if (AppTheme.colors.isDark) Color.White else AppTheme.colors.label
+
 @Composable
 private fun LyricRow(
     line: LyricLine,
@@ -981,7 +1012,7 @@ private fun LyricRow(
         else -> 0.22f
     }
     val color by animateColorAsState(
-        targetValue = Color.White.copy(alpha = targetAlpha),
+        targetValue = lyricBaseColor().copy(alpha = targetAlpha),
         animationSpec = tween(260, easing = FastOutSlowInEasing),
         label = "lyricColor",
     )
@@ -1013,20 +1044,20 @@ private fun NoLyrics(onReload: () -> Unit, modifier: Modifier = Modifier) {
         Icon(
             imageVector = Icons.Rounded.Lyrics,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.5f),
+            tint = AppTheme.colors.tertiaryLabel,
             modifier = Modifier.size(44.dp),
         )
         Spacer(Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.lyrics_empty_title),
             style = AppTheme.typography.title3,
-            color = Color.White.copy(alpha = 0.9f),
+            color = AppTheme.colors.label,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = stringResource(R.string.lyrics_empty_hint),
             style = AppTheme.typography.footnote,
-            color = Color.White.copy(alpha = 0.5f),
+            color = AppTheme.colors.secondaryLabel,
             textAlign = TextAlign.Center,
         )
         TextButton(onClick = onReload) {
@@ -1051,17 +1082,27 @@ private fun BoxScope.EdgeFade(alignTop: Boolean) {
     )
 }
 
-/** 背景：当前封面放大后重度模糊再压暗；没有封面时用歌曲生成的深色渐变。 */
+/**
+ * 背景：当前封面放大后重度模糊，再按主题压暗或提亮。
+ * 深色模式压暗成黑底，浅色模式提亮成米白底 —— 播放页的背景会跟着主题走，不再是永远的深色。
+ */
 @Composable
 private fun BlurredArtworkBackground(song: Song) {
     val context = LocalContext.current
-    val base = remember(song.id) {
-        Color.hsv(((song.id * 37) % 360).toFloat(), 0.32f, 0.2f)
+    val colors = AppTheme.colors
+    val dark = colors.isDark
+    val base = remember(song.id, dark) {
+        Color.hsv(
+            ((song.id * 37) % 360).toFloat(),
+            if (dark) 0.32f else 0.16f,
+            if (dark) 0.2f else 0.95f,
+        )
     }
+    val bottom = if (dark) Color(0xFF101012) else colors.background
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(base, Color(0xFF101012)))),
+            .background(Brush.verticalGradient(listOf(base, bottom))),
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val request = remember(song.artwork) {
@@ -1076,38 +1117,44 @@ private fun BlurredArtworkBackground(song: Song) {
                     .graphicsLayer {
                         scaleX = 1.5f
                         scaleY = 1.5f
-                        alpha = 0.85f
+                        alpha = if (dark) 0.85f else 0.28f
                     }
                     .blur(72.dp, BlurredEdgeTreatment.Unbounded),
+            )
+        }
+        val scrim = if (dark) {
+            listOf(
+                Color.Black.copy(alpha = 0.52f),
+                Color.Black.copy(alpha = 0.64f),
+                Color.Black.copy(alpha = 0.86f),
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.66f),
+                Color.White.copy(alpha = 0.80f),
+                Color.White.copy(alpha = 0.94f),
             )
         }
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.52f),
-                            Color.Black.copy(alpha = 0.64f),
-                            Color.Black.copy(alpha = 0.86f),
-                        ),
-                    ),
-                ),
+                .background(Brush.verticalGradient(scrim)),
         )
     }
 }
 
-/** 播放页背景是深色的：显示期间把状态栏、导航栏图标改成白色，关闭后恢复。 */
+/** 播放页背景跟随主题：深色用白图标，浅色用深图标 */
 @Composable
 private fun LightSystemBarIcons() {
     val view = LocalView.current
-    DisposableEffect(view) {
+    val dark = AppTheme.colors.isDark
+    DisposableEffect(view, dark) {
         val window = (view.context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val prevStatus = controller?.isAppearanceLightStatusBars
         val prevNav = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
+        controller?.isAppearanceLightStatusBars = !dark
+        controller?.isAppearanceLightNavigationBars = !dark
         onDispose {
             if (controller != null && prevStatus != null && prevNav != null) {
                 controller.isAppearanceLightStatusBars = prevStatus
