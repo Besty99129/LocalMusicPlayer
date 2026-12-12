@@ -69,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -189,13 +190,7 @@ private fun NowPlayingScreen(
                 beyondViewportPageCount = 1,
             ) { page ->
                 if (page == 0) {
-                    CoverPage(
-                        song = song,
-                        state = state,
-                        viewModel = viewModel,
-                        pagerState = pagerState,
-                        onOpenQueue = { showQueue = true },
-                    )
+                    CoverPage(song = song)
                 } else {
                     LyricsPage(
                         state = state,
@@ -204,6 +199,16 @@ private fun NowPlayingScreen(
                     )
                 }
             }
+
+            // 进度条 / 操作栏 / 页指示器固定在 Pager 外面：
+            // 两页共用同一套位置，滑动切页时下面这一块完全不动，只有中间内容替换。
+            PlayerBottomBar(
+                state = state,
+                viewModel = viewModel,
+                page = pagerState.currentPage,
+                pagerState = pagerState,
+                onOpenQueue = { showQueue = true },
+            )
         }
 
         QueuePanel(
@@ -272,81 +277,108 @@ private fun PlayerTopBar(
     }
 }
 
+/**
+ * 底部固定控制区：进度条 + 播放控制 + 页指示器。
+ *
+ * 歌词页不需要播放按钮（整屏留给歌词），但这里**不改变高度**：
+ * 按钮只是淡出，操作行仍然占同样的空间，所以两页的进度条位置完全一致，
+ * 左右滑动时下面这一块不会跳动。
+ */
 @Composable
-private fun CoverPage(
-    song: Song,
+private fun PlayerBottomBar(
     state: PlaybackState,
     viewModel: PlayerViewModel,
+    page: Int,
     pagerState: PagerState,
     onOpenQueue: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val controlsAlpha by animateFloatAsState(
+        targetValue = if (page == 0) 1f else 0f,
+        animationSpec = tween(240),
+        label = "transportAlpha",
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(top = 2.dp, bottom = 4.dp),
+    ) {
+        ProgressSlider(
+            positionMs = state.positionMs,
+            durationMs = state.durationMs,
+            onSeek = viewModel::seekTo,
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(TransportRowHeight),
+        ) {
+            if (controlsAlpha > 0.01f) {
+                TransportControls(
+                    state = state,
+                    viewModel = viewModel,
+                    onOpenQueue = onOpenQueue,
+                    modifier = Modifier.alpha(controlsAlpha),
+                )
+            }
+        }
+        PageIndicator(
+            pagerState = pagerState,
+            onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
+        )
+    }
+}
+
+/** 播放控制行的高度：歌词页用同高留白，保证进度条位置不跳 */
+private val TransportRowHeight = 72.dp
+
+@Composable
+private fun CoverPage(song: Song) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalPadding = 28.dp
         val maxArtwork = (maxWidth - horizontalPadding * 2).coerceAtLeast(80.dp)
-        // 高度不够时先缩封面，保证小屏 / 横屏也不会把控制按钮挤出屏幕
-        val artworkSize = (maxHeight - 278.dp).coerceIn(112.dp, maxArtwork)
+        // 底部控制区已经移出本页，封面可以用掉更多高度；小屏仍会先缩封面再挤文字
+        val artworkSize = (maxHeight - 92.dp).coerceIn(120.dp, maxArtwork)
         val shape = RoundedCornerShape(18.dp)
         val scrollState = rememberScrollState()
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
                 .heightIn(min = maxHeight)
-                .padding(horizontal = horizontalPadding, vertical = 8.dp),
+                .padding(horizontal = horizontalPadding, vertical = 10.dp),
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                ArtworkImage(
-                    artwork = song.artwork,
-                    shape = shape,
-                    placeholderText = song.title,
-                    placeholderIconColor = Color.White.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .size(artworkSize)
-                        .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black),
-                )
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = song.title,
-                    style = AppTheme.typography.title2,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = song.artist,
-                    style = AppTheme.typography.body,
-                    color = Color.White.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                ProgressSlider(
-                    positionMs = state.positionMs,
-                    durationMs = state.durationMs,
-                    onSeek = viewModel::seekTo,
-                )
-                Spacer(Modifier.height(4.dp))
-                TransportControls(
-                    state = state,
-                    viewModel = viewModel,
-                    onOpenQueue = onOpenQueue,
-                )
-                Spacer(Modifier.height(4.dp))
-                PageIndicator(
-                    pagerState = pagerState,
-                    onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
-                )
-            }
+            ArtworkImage(
+                artwork = song.artwork,
+                shape = shape,
+                placeholderText = song.title,
+                placeholderIconColor = Color.White.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .size(artworkSize)
+                    .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black),
+            )
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = song.title,
+                style = AppTheme.typography.title2,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = song.artist,
+                style = AppTheme.typography.body,
+                color = Color.White.copy(alpha = 0.62f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -356,12 +388,13 @@ private fun TransportControls(
     state: PlaybackState,
     viewModel: PlayerViewModel,
     onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val accent = AppTheme.colors.accent
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         PlayModeButton(mode = state.playMode, onSelect = viewModel::setPlayMode)
         TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), viewModel::previous)
@@ -580,31 +613,25 @@ private fun LyricsPage(
     lyricsState: LyricsUiState,
     viewModel: PlayerViewModel,
 ) {
-    Column(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            when (lyricsState) {
-                LyricsUiState.Loading -> CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                LyricsUiState.None -> NoLyrics(
-                    onReload = viewModel::reloadLyrics,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                is LyricsUiState.Ready -> SyncedLyrics(
-                    lyrics = lyricsState.lyrics,
-                    positionMs = state.positionMs,
-                    onSeek = viewModel::seekTo,
-                )
-            }
-            EdgeFade(alignTop = true)
-            EdgeFade(alignTop = false)
+    // 播放控制已经挪到 Pager 外面的固定底栏，这里整块留给歌词
+    Box(Modifier.fillMaxSize()) {
+        when (lyricsState) {
+            LyricsUiState.Loading -> CircularProgressIndicator(
+                color = Color.White.copy(alpha = 0.8f),
+                modifier = Modifier.align(Alignment.Center),
+            )
+            LyricsUiState.None -> NoLyrics(
+                onReload = viewModel::reloadLyrics,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            is LyricsUiState.Ready -> SyncedLyrics(
+                lyrics = lyricsState.lyrics,
+                positionMs = state.positionMs,
+                onSeek = viewModel::seekTo,
+            )
         }
-        CompactTransport(state = state, viewModel = viewModel)
+        EdgeFade(alignTop = true)
+        EdgeFade(alignTop = false)
     }
 }
 
@@ -647,15 +674,17 @@ private fun SyncedLyrics(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 底部控制栏移出歌词页之后，这里就是整块可用高度：
+        // 上下各留半屏，当前行正好落在正中间偏下一点（视线最舒服的位置）。
         val verticalPadding = if (lyrics.synced) {
-            (maxHeight / 2 - 24.dp).coerceAtLeast(24.dp)
+            (maxHeight / 2 + 16.dp).coerceAtLeast(24.dp)
         } else {
             24.dp
         }
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 32.dp, vertical = verticalPadding),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             itemsIndexed(lyrics.lines, key = { index, _ -> index }) { index, line ->
@@ -740,6 +769,9 @@ private suspend fun LazyListState.smoothScrollToItem(index: Int) {
     }
 }
 
+/**
+ * 一行歌词。当前行放大加粗明显跳出，越远越淡，视线自然落在中间那句上。
+ */
 @Composable
 private fun LyricRow(
     line: LyricLine,
@@ -748,12 +780,11 @@ private fun LyricRow(
     clickable: Boolean,
     onClick: () -> Unit,
 ) {
-    // 离当前行越远越淡，视线自然落在中间那一句上
     val targetAlpha = when {
         isCurrent -> 1f
-        distance <= 1 -> 0.62f
-        distance <= 3 -> 0.42f
-        else -> 0.26f
+        distance <= 1 -> 0.58f
+        distance <= 3 -> 0.38f
+        else -> 0.22f
     }
     val color by animateColorAsState(
         targetValue = Color.White.copy(alpha = targetAlpha),
@@ -761,7 +792,7 @@ private fun LyricRow(
         label = "lyricColor",
     )
     val size by animateFloatAsState(
-        targetValue = if (isCurrent) 19f else 15f,
+        targetValue = if (isCurrent) 22f else if (distance <= 1) 15.5f else 14.5f,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "lyricSize",
     )
@@ -769,8 +800,8 @@ private fun LyricRow(
         text = line.text,
         color = color,
         fontSize = size.sp,
-        lineHeight = (size * 1.45f).sp,
-        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+        lineHeight = (size * 1.42f).sp,
+        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
         textAlign = TextAlign.Center,
         modifier = Modifier
             .fillMaxWidth()
@@ -806,50 +837,6 @@ private fun NoLyrics(onReload: () -> Unit, modifier: Modifier = Modifier) {
         )
         TextButton(onClick = onReload) {
             Text(stringResource(R.string.lyrics_reload), color = AppTheme.colors.accent)
-        }
-    }
-}
-
-@Composable
-private fun CompactTransport(state: PlaybackState, viewModel: PlayerViewModel) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 6.dp),
-    ) {
-        ProgressSlider(
-            positionMs = state.positionMs,
-            durationMs = state.durationMs,
-            onSeek = viewModel::seekTo,
-        )
-        Row(
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            IconButton(onClick = viewModel::previous, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), tint = Color.White, modifier = Modifier.size(28.dp))
-            }
-            Spacer(Modifier.size(20.dp))
-            FilledIconButton(
-                onClick = viewModel::togglePlayPause,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = AppTheme.colors.accent,
-                    contentColor = Color.White,
-                ),
-                modifier = Modifier.size(56.dp),
-            ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = stringResource(if (state.isPlaying) R.string.action_pause else R.string.action_play),
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-            Spacer(Modifier.size(20.dp))
-            IconButton(onClick = viewModel::next, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.SkipNext, stringResource(R.string.action_next), tint = Color.White, modifier = Modifier.size(28.dp))
-            }
         }
     }
 }
