@@ -12,8 +12,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,9 +76,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -93,6 +100,7 @@ import coil.request.ImageRequest
 import com.example.music.R
 import com.example.music.core.model.PlaybackState
 import com.example.music.core.model.Song
+import com.example.music.core.util.formatDuration
 import com.example.music.lyrics.LyricLine
 import com.example.music.lyrics.Lyrics
 import com.example.music.ui.components.ArtworkImage
@@ -104,7 +112,6 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.scaleIn
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -117,6 +124,11 @@ import androidx.compose.ui.window.PopupProperties
 import com.example.music.core.model.PlayMode
 import com.example.music.ui.components.pressHighlight
 import com.example.music.ui.theme.AppTheme
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
 
 /**
@@ -590,8 +602,10 @@ private fun PageIndicator(pagerState: PagerState, onSelect: (Int) -> Unit) {
 }
 
 /**
- * 歌词页：只有歌词。
- * 不放进度条和播放控制 —— 想拖动进度、切歌就滑回封面页（和 QQ 音乐一致）。
+ * 歌词页：歌词 + 底部一条极简进度条。
+ *
+ * 列表上下留白对称（顶部让出顶栏高度，底部让出同高的进度条区），
+ * 所以歌词不会顶到屏幕上沿、也不会铺到屏幕最底下。
  */
 @Composable
 private fun LyricsPage(
@@ -599,25 +613,146 @@ private fun LyricsPage(
     lyricsState: LyricsUiState,
     viewModel: PlayerViewModel,
 ) {
+    // 歌词页的进度条做成一枚悬浮的深色毛玻璃卡片：模糊它背后的歌词
+    val hazeState = remember { HazeState() }
+
     Box(Modifier.fillMaxSize()) {
-        when (lyricsState) {
-            LyricsUiState.Loading -> CircularProgressIndicator(
-                color = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.align(Alignment.Center),
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(bottom = LyricsBottomBarHeight)
+                .haze(hazeState),
+        ) {
+            when (lyricsState) {
+                LyricsUiState.Loading -> CircularProgressIndicator(
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                LyricsUiState.None -> NoLyrics(
+                    onReload = viewModel::reloadLyrics,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                is LyricsUiState.Ready -> SyncedLyrics(
+                    lyrics = lyricsState.lyrics,
+                    positionMs = state.positionMs,
+                    onSeek = viewModel::seekTo,
+                    bottomInset = LyricsBottomBarHeight,
+                )
+            }
+            EdgeFade(alignTop = true)
+        }
+
+        MiniProgressCard(
+            positionMs = state.positionMs,
+            durationMs = state.durationMs,
+            onSeek = viewModel::seekTo,
+            hazeState = hazeState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/** 歌词列表要给底部浮层让出的高度 */
+private val LyricsBottomBarHeight = 96.dp
+
+/** 深色毛玻璃：背景是黑色 + 一层很淡的白色着色，模糊半径和主题玻璃一致 */
+@Composable
+private fun darkGlassStyle(): HazeStyle = HazeStyle(
+    backgroundColor = Color.Black,
+    tint = HazeTint(Color.White.copy(alpha = 0.10f)),
+    blurRadius = 24.dp,
+    noiseFactor = 0f,
+    fallbackTint = HazeTint(Color.White.copy(alpha = 0.14f)),
+)
+
+/**
+ * 悬浮的深色毛玻璃进度条卡片：细线 + 两端时间，拖动即 seek。
+ * 样式和数据库底部的迷你播放条同一套语言（圆角 + 模糊 + 半透明描边 + 投影）。
+ */
+@Composable
+private fun MiniProgressCard(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    hazeState: HazeState,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableStateOf(0f) }
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val played = if (dragging) dragFraction else (positionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                14.dp,
+                shape,
+                ambientColor = Color.Black.copy(alpha = 0.35f),
+                spotColor = Color.Black.copy(alpha = 0.35f),
             )
-            LyricsUiState.None -> NoLyrics(
-                onReload = viewModel::reloadLyrics,
-                modifier = Modifier.align(Alignment.Center),
+            .clip(shape)
+            .hazeChild(state = hazeState, style = darkGlassStyle())
+            .border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(18.dp)
+                .pointerInput(safeDuration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            onSeek((dragFraction * safeDuration).toLong())
+                            dragging = false
+                        },
+                        onDragCancel = { dragging = false },
+                    )
+                },
+        ) {
+            val trackHeight = 3.dp.toPx()
+            val y = (size.height - trackHeight) / 2f
+            val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.20f),
+                topLeft = Offset(0f, y),
+                size = Size(size.width, trackHeight),
+                cornerRadius = radius,
             )
-            is LyricsUiState.Ready -> SyncedLyrics(
-                lyrics = lyricsState.lyrics,
-                positionMs = state.positionMs,
-                onSeek = viewModel::seekTo,
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(0f, y),
+                size = Size(size.width * played, trackHeight),
+                cornerRadius = radius,
             )
         }
-        // 上下各压一层很短的渐变，歌词从两端自然消失，不会顶到顶栏或贴着屏幕边
-        EdgeFade(alignTop = true)
-        EdgeFade(alignTop = false)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = formatDuration((played * safeDuration).toLong()),
+                style = AppTheme.typography.caption,
+                color = Color.White.copy(alpha = 0.60f),
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = formatDuration(durationMs),
+                style = AppTheme.typography.caption,
+                color = Color.White.copy(alpha = 0.60f),
+            )
+        }
     }
 }
 
@@ -629,6 +764,7 @@ private fun SyncedLyrics(
     lyrics: Lyrics,
     positionMs: Long,
     onSeek: (Long) -> Unit,
+    bottomInset: Dp,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -660,9 +796,10 @@ private fun SyncedLyrics(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 整屏都是歌词，上下各留半屏，当前行正好落在正中间偏下一点
+        // 可见区域已经扣掉底部进度条，当前行落在它的正中偏下一点
+        val visible = (maxHeight - bottomInset).coerceAtLeast(80.dp)
         val verticalPadding = if (lyrics.synced) {
-            (maxHeight / 2 + 8.dp).coerceAtLeast(24.dp)
+            (visible / 2 + 8.dp).coerceAtLeast(24.dp)
         } else {
             24.dp
         }
