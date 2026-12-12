@@ -1,6 +1,7 @@
 package com.example.music.ui.player
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -81,6 +82,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -94,9 +96,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.example.music.R
 import com.example.music.core.model.PlaybackState
 import com.example.music.core.model.Song
@@ -296,7 +301,9 @@ private fun PlayerTopBar(
  */
 /**
  * 封面页：封面 + 歌名 +（进度条 → 播放控制 → 页指示器）。
- * 进度条放在操作栏**上面**，和常见播放器一致，也不容易误触到最底下那条。
+ *
+ * 上下两块都做成毛玻璃面板，底色取自封面主色（淡化成半透明），
+ * 这样面板颜色从封面自然过渡到深色背景，不会像贴了两块纯色板。
  */
 @Composable
 private fun CoverPage(
@@ -307,12 +314,18 @@ private fun CoverPage(
     onOpenQueue: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val tint = rememberArtworkTint(song)
+    val panelShape = RoundedCornerShape(22.dp)
+    val brush = Brush.verticalGradient(
+        listOf(tint.copy(alpha = 0.46f), tint.copy(alpha = 0.18f)),
+    )
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val horizontalPadding = 28.dp
+        val horizontalPadding = 16.dp
         val maxArtwork = (maxWidth - horizontalPadding * 2).coerceAtLeast(80.dp)
-        // 底部那组（进度条 + 控制 + 点）大约占 190dp，剩下的给封面
-        val artworkSize = (maxHeight - 190.dp).coerceIn(112.dp, maxArtwork)
-        val shape = RoundedCornerShape(18.dp)
+        // 上下两块面板 + 中间留白大约占 300dp，剩下的给封面
+        val artworkSize = (maxHeight - 300.dp).coerceIn(112.dp, maxArtwork)
+        val artworkShape = RoundedCornerShape(16.dp)
         val scrollState = rememberScrollState()
 
         Column(
@@ -322,19 +335,26 @@ private fun CoverPage(
                 .fillMaxSize()
                 .verticalScroll(scrollState)
                 .heightIn(min = maxHeight)
-                .padding(horizontal = horizontalPadding, vertical = 10.dp),
+                .padding(horizontal = horizontalPadding, vertical = 8.dp),
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // 上：封面 + 歌名 + 歌手
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(brush, panelShape)
+                    .padding(12.dp),
+            ) {
                 ArtworkImage(
                     artwork = song.artwork,
-                    shape = shape,
+                    shape = artworkShape,
                     placeholderText = song.title,
                     placeholderIconColor = Color.White.copy(alpha = 0.5f),
                     modifier = Modifier
                         .size(artworkSize)
-                        .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black),
+                        .shadow(10.dp, artworkShape, ambientColor = Color.Black, spotColor = Color.Black),
                 )
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(14.dp))
                 Text(
                     text = song.title,
                     style = AppTheme.typography.title2,
@@ -346,28 +366,33 @@ private fun CoverPage(
                 Text(
                     text = song.artist,
                     style = AppTheme.typography.body,
-                    color = Color.White.copy(alpha = 0.62f),
+                    color = Color.White.copy(alpha = 0.66f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(10.dp))
             }
 
+            // 下：进度条 + 播放控制 + 页指示器
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(brush, panelShape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 ProgressSlider(
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
                     onSeek = viewModel::seekTo,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 TransportControls(
                     state = state,
                     viewModel = viewModel,
                     onOpenQueue = onOpenQueue,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 PageIndicator(
                     pagerState = pagerState,
                     onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
@@ -375,6 +400,53 @@ private fun CoverPage(
             }
         }
     }
+}
+
+/** 半透明面板：底色来自封面主色，外圈一层很淡的白边，看着像玻璃而不是纯色块 */
+private fun Modifier.glassPanel(brush: Brush, shape: Shape): Modifier = this
+    .clip(shape)
+    .background(brush)
+    .border(0.5.dp, Color.White.copy(alpha = 0.12f), shape)
+
+/**
+ * 取封面主色：让 Coil 加载一张 24x24 的缩略图，逐像素求平均。
+ * 失败或没有封面时退回一个中性深灰，不至于闪一下纯黑。
+ */
+@Composable
+private fun rememberArtworkTint(song: Song): Color {
+    val context = LocalContext.current
+    var tint by remember(song.id) { mutableStateOf(Color(0xFF2E2E33)) }
+    LaunchedEffect(song.artwork) {
+        val artwork = song.artwork ?: return@LaunchedEffect
+        val request = ImageRequest.Builder(context)
+            .data(artwork)
+            .size(24)
+            .allowHardware(false)
+            .build()
+        val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
+        val drawable = (result as? SuccessResult)?.drawable ?: return@LaunchedEffect
+        val bitmap = runCatching { drawable.toBitmap(24, 24) }.getOrNull() ?: return@LaunchedEffect
+        tint = averageColor(bitmap)
+    }
+    return tint
+}
+
+private fun averageColor(bitmap: Bitmap): Color {
+    var red = 0L
+    var green = 0L
+    var blue = 0L
+    var count = 0
+    for (y in 0 until bitmap.height) {
+        for (x in 0 until bitmap.width) {
+            val pixel = bitmap.getPixel(x, y)
+            red += (pixel shr 16) and 0xFF
+            green += (pixel shr 8) and 0xFF
+            blue += pixel and 0xFF
+            count++
+        }
+    }
+    if (count == 0) return Color(0xFF2E2E33)
+    return Color((red / count).toInt(), (green / count).toInt(), (blue / count).toInt())
 }
 
 @Composable
