@@ -194,28 +194,19 @@ private fun NowPlayingScreen(
                         song = song,
                         state = state,
                         viewModel = viewModel,
+                        pagerState = pagerState,
                         onOpenQueue = { showQueue = true },
-                        bottomInset = PlayerBottomInset,
                     )
                 } else {
+                    // 歌词页就是纯歌词：不放进度条和按钮，滑到这里只剩文字
                     LyricsPage(
                         state = state,
                         lyricsState = lyricsState,
                         viewModel = viewModel,
-                        bottomInset = PlayerBottomInset,
                     )
                 }
             }
         }
-
-        PlayerBottomBar(
-            state = state,
-            viewModel = viewModel,
-            pagerState = pagerState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding(),
-        )
 
         QueuePanel(
             visible = showQueue,
@@ -291,66 +282,24 @@ private fun PlayerTopBar(
  * 播放控制没有放这里 —— 它是封面页内容的一部分（见 [CoverPage]），
  * 所以歌词页底部就是"一条进度条"，不会空出一大块，也不会和歌词打架。
  */
-@Composable
-private fun PlayerBottomBar(
-    state: PlaybackState,
-    viewModel: PlayerViewModel,
-    pagerState: PagerState,
-    modifier: Modifier = Modifier,
-) {
-    val scope = rememberCoroutineScope()
-    Box(modifier.fillMaxWidth()) {
-        // 底部往上淡出，让歌词在这块区域里自然隐掉，不形成一条硬边
-        Box(
-            Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)),
-                    ),
-                ),
-        )
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(top = 14.dp, bottom = 2.dp),
-        ) {
-            ProgressSlider(
-                positionMs = state.positionMs,
-                durationMs = state.durationMs,
-                onSeek = viewModel::seekTo,
-            )
-            PageIndicator(
-                pagerState = pagerState,
-                onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
-            )
-        }
-    }
-}
-
-/** 底部条占用的高度：封面页和歌词页都按这个让开 */
-private val PlayerBottomInset = 106.dp
-
 /**
- * 封面页。播放控制是这一页自己的内容（不放在底部 overlay 里），
- * 所以滑到歌词页时它会跟着一起滑走，底部始终只有那条进度条。
+ * 封面页：封面 + 歌名 +（进度条 → 播放控制 → 页指示器）。
+ * 进度条放在操作栏**上面**，和常见播放器一致，也不容易误触到最底下那条。
  */
 @Composable
 private fun CoverPage(
     song: Song,
     state: PlaybackState,
     viewModel: PlayerViewModel,
+    pagerState: PagerState,
     onOpenQueue: () -> Unit,
-    bottomInset: Dp,
 ) {
+    val scope = rememberCoroutineScope()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalPadding = 28.dp
         val maxArtwork = (maxWidth - horizontalPadding * 2).coerceAtLeast(80.dp)
-        val usable = (maxHeight - bottomInset).coerceAtLeast(200.dp)
-        // 歌名 + 歌手 + 播放控制大约占 200dp，剩下的给封面
-        val artworkSize = (usable - 200.dp).coerceIn(112.dp, maxArtwork)
+        // 底部那组（进度条 + 控制 + 点）大约占 190dp，剩下的给封面
+        val artworkSize = (maxHeight - 190.dp).coerceIn(112.dp, maxArtwork)
         val shape = RoundedCornerShape(18.dp)
         val scrollState = rememberScrollState()
 
@@ -359,9 +308,8 @@ private fun CoverPage(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = bottomInset)
                 .verticalScroll(scrollState)
-                .heightIn(min = usable)
+                .heightIn(min = maxHeight)
                 .padding(horizontal = horizontalPadding, vertical = 10.dp),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -391,11 +339,28 @@ private fun CoverPage(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            TransportControls(
-                state = state,
-                viewModel = viewModel,
-                onOpenQueue = onOpenQueue,
-            )
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ProgressSlider(
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    onSeek = viewModel::seekTo,
+                )
+                Spacer(Modifier.height(4.dp))
+                TransportControls(
+                    state = state,
+                    viewModel = viewModel,
+                    onOpenQueue = onOpenQueue,
+                )
+                Spacer(Modifier.height(4.dp))
+                PageIndicator(
+                    pagerState = pagerState,
+                    onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
+                )
+            }
         }
     }
 }
@@ -624,40 +589,35 @@ private fun PageIndicator(pagerState: PagerState, onSelect: (Int) -> Unit) {
     }
 }
 
+/**
+ * 歌词页：只有歌词。
+ * 不放进度条和播放控制 —— 想拖动进度、切歌就滑回封面页（和 QQ 音乐一致）。
+ */
 @Composable
 private fun LyricsPage(
     state: PlaybackState,
     lyricsState: LyricsUiState,
     viewModel: PlayerViewModel,
-    bottomInset: Dp,
 ) {
     Box(Modifier.fillMaxSize()) {
-        // 歌词区抬到进度条之上，歌词不会压到进度条和时间的字上；
-        // 裁切的边界用两层很短的渐变柔化，看起来不是一条硬线。
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(bottom = bottomInset),
-        ) {
-            when (lyricsState) {
-                LyricsUiState.Loading -> CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                LyricsUiState.None -> NoLyrics(
-                    onReload = viewModel::reloadLyrics,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                is LyricsUiState.Ready -> SyncedLyrics(
-                    lyrics = lyricsState.lyrics,
-                    positionMs = state.positionMs,
-                    onSeek = viewModel::seekTo,
-                    bottomInset = bottomInset,
-                )
-            }
-            EdgeFade(alignTop = true)
-            EdgeFade(alignTop = false)
+        when (lyricsState) {
+            LyricsUiState.Loading -> CircularProgressIndicator(
+                color = Color.White.copy(alpha = 0.8f),
+                modifier = Modifier.align(Alignment.Center),
+            )
+            LyricsUiState.None -> NoLyrics(
+                onReload = viewModel::reloadLyrics,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            is LyricsUiState.Ready -> SyncedLyrics(
+                lyrics = lyricsState.lyrics,
+                positionMs = state.positionMs,
+                onSeek = viewModel::seekTo,
+            )
         }
+        // 上下各压一层很短的渐变，歌词从两端自然消失，不会顶到顶栏或贴着屏幕边
+        EdgeFade(alignTop = true)
+        EdgeFade(alignTop = false)
     }
 }
 
@@ -669,7 +629,6 @@ private fun SyncedLyrics(
     lyrics: Lyrics,
     positionMs: Long,
     onSeek: (Long) -> Unit,
-    bottomInset: Dp,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -701,10 +660,9 @@ private fun SyncedLyrics(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 当前行落在"可见区域"（已经扣掉底部进度条）的正中偏下一点
-        val visible = (maxHeight - bottomInset).coerceAtLeast(80.dp)
+        // 整屏都是歌词，上下各留半屏，当前行正好落在正中间偏下一点
         val verticalPadding = if (lyrics.synced) {
-            (visible / 2 + 8.dp).coerceAtLeast(24.dp)
+            (maxHeight / 2 + 8.dp).coerceAtLeast(24.dp)
         } else {
             24.dp
         }
