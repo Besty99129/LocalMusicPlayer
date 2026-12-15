@@ -126,6 +126,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.sign
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.layout.width
@@ -1135,8 +1136,8 @@ private fun SyncedLyrics(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 32.dp, vertical = verticalPadding),
-            // 非当前行按 22sp 排版再缩小，自带上下留白，所以行间距比以前小
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            // 非当前行按 22sp 排版再缩小，自带上下留白，所以行间距比以前小；当前行上下另外靠位移让出空间
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             itemsIndexed(lyrics.lines, key = { index, _ -> index }) { index, line ->
@@ -1144,6 +1145,7 @@ private fun SyncedLyrics(
                     line = line,
                     isCurrent = line.timeMs != null && line.timeMs == currentTime,
                     distance = if (currentIndex >= 0) abs(index - currentIndex) else 0,
+                    side = if (currentIndex >= 0) (index - currentIndex).sign else 0,
                     clickable = line.timeMs != null,
                     onClick = { line.timeMs?.let(onSeek) },
                 )
@@ -1236,6 +1238,7 @@ private fun LyricRow(
     line: LyricLine,
     isCurrent: Boolean,
     distance: Int,
+    side: Int,
     clickable: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1261,6 +1264,12 @@ private fun LyricRow(
         animationSpec = tween(260, easing = FastOutSlowInEasing),
         label = "lyricAlpha",
     )
+    // 当前行上面的行往上、下面的行往下各挪一点，给放大的当前行留出空间（只是位移，不重新排版）
+    val lineShift by animateFloatAsState(
+        targetValue = side * CurrentLineGap.value,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "lyricShift",
+    )
     Text(
         text = line.text,
         color = lyricBaseColor(),
@@ -1271,11 +1280,11 @@ private fun LyricRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (clickable) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = 2.dp)
             .graphicsLayer {
                 scaleX = lineScale
                 scaleY = lineScale
                 alpha = lineAlpha
+                translationY = lineShift.dp.toPx()
                 // 文字本身不重叠，直接按透明度绘制，省掉每行一块离屏缓冲
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
@@ -1284,6 +1293,9 @@ private fun LyricRow(
 
 private val LyricFontSize = 22.sp
 private val LyricLineHeight = 31.sp
+
+/** 当前行和上下相邻行之间额外让出的距离 */
+private val CurrentLineGap = 4.dp
 
 /** 非当前行的视觉字号：相邻行约 15.5sp，更远的约 14.5sp（和以前一致） */
 private const val NearLyricScale = 15.5f / 22f
