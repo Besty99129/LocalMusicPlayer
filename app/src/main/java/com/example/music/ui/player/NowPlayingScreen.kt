@@ -3,11 +3,15 @@ package com.example.music.ui.player
 import android.app.Activity
 import android.graphics.Bitmap
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -85,6 +89,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -144,6 +149,7 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 全屏播放页。切换使用 Material 的淡入 + 轻微上移，不再有 iOS 的下拉关闭手柄。
@@ -173,7 +179,13 @@ fun NowPlayingSheet(
                 onReloadLyrics = viewModel::reloadLyrics,
             )
         }
-        NowPlayingContent(state = state, lyricsState = lyricsState, actions = actions, onDismiss = onDismiss)
+        NowPlayingContent(
+            state = state,
+            lyricsState = lyricsState,
+            actions = actions,
+            onDismiss = onDismiss,
+            isClosing = !visible,
+        )
     }
 }
 
@@ -192,6 +204,7 @@ class NowPlayingActions(
 /**
  * 播放页内容（封面页 + 歌词页 + 播放列表抽屉）。
  *
+ * @param isClosing 已经调用过 [onDismiss]、正在播放关闭动画
  * @param initialPage 0 为封面页，1 为歌词页
  * @param previewInsets 只给预览和截图测试用，模拟状态栏、导航栏的高度；正式运行时为 null，取系统的实际值
  */
@@ -202,6 +215,7 @@ fun NowPlayingContent(
     actions: NowPlayingActions,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    isClosing: Boolean = false,
     initialPage: Int = 0,
     previewInsets: PaddingValues? = null,
 ) {
@@ -210,81 +224,148 @@ fun NowPlayingContent(
     val scope = rememberCoroutineScope()
     var showQueue by rememberSaveable { mutableStateOf(false) }
 
-    BackHandler {
-        if (pagerState.currentPage == 1) {
-            scope.launch { pagerState.animateScrollToPage(0) }
-        } else {
-            onDismiss()
+    // 返回手势的进度（0~1）和起手的边缘。Android 14+ 开着全面屏手势时会一路收到进度；
+    // 更低版本或三键导航只会直接收到"完成"，行为和以前一样。
+    val backProgress = remember { Animatable(0f) }
+    var backFromLeft by remember { mutableStateOf(true) }
+    LaunchedEffect(isClosing) {
+        // 关闭动画没播完又被重新打开时，把缩小的状态还原
+        if (!isClosing && backProgress.value != 0f) backProgress.snapTo(0f)
+    }
+    PredictiveBackHandler { events ->
+        if (isClosing) {
+            // 关闭动画还在播时又按了返回：和以前一样吞掉，不传给下面的页面（否则连按两下会直接退出 App）
+            events.collect {}
+            return@PredictiveBackHandler
+        }
+        // 歌词页：往封面页方向拖一点，松手回封面；封面页：整页跟手缩小，松手关闭
+        val fromLyrics = pagerState.currentPage == 1
+        try {
+            events.collect { event ->
+                if (fromLyrics) {
+                    pagerState.scrollToPage(1, -LyricsBackPeek * event.progress)
+                } else {
+                    backFromLeft = event.swipeEdge == BackEventCompat.EDGE_LEFT
+                    backProgress.snapTo(event.progress)
+                }
+            }
+            if (fromLyrics) {
+                scope.launch { pagerState.animateScrollToPage(0) }
+            } else {
+                onDismiss()
+            }
+        } catch (e: CancellationException) {
+            scope.launch {
+                if (fromLyrics) pagerState.animateScrollToPage(1) else backProgress.animateTo(0f, spring())
+            }
+            throw e
         }
     }
     LightSystemBarIcons()
 
     Box(modifier.fillMaxSize()) {
-        BlurredArtworkBackground(song)
-
-        Column(
+        // 播放页缩小后露出后面的页面，盖一层随进度加深的暗色
+        Box(
+            Modifier
+                .matchParentSize()
+                .drawBehind {
+                    val progress = BackEasing.transform(backProgress.value)
+                    if (progress > 0f) drawRect(Color.Black.copy(alpha = BackScrimAlpha * progress))
+                },
+        )
+        Box(
             Modifier
                 .fillMaxSize()
-                .then(
-                    if (previewInsets != null) {
-                        Modifier.padding(previewInsets)
-                    } else {
-                        Modifier
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                    },
-                ),
-        ) {
-            PlayerTopBar(
-                song = song,
-                page = pagerState.currentPage,
-                onBack = onDismiss,
-                onToggleLyrics = {
-                    scope.launch {
-                        pagerState.animateScrollToPage(if (pagerState.currentPage == 0) 1 else 0)
+                .graphicsLayer {
+                    val progress = BackEasing.transform(backProgress.value)
+                    if (progress > 0f) {
+                        val scale = 1f - (1f - BackMinScale) * progress
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = (if (backFromLeft) 1f else -1f) * BackShift.toPx() * progress
+                        shape = RoundedCornerShape(BackCornerRadius * progress)
+                        clip = true
                     }
                 },
-            )
+        ) {
+            BlurredArtworkBackground(song)
 
-            // Pager 直接铺到屏幕底部，底部控制层是浮在它上面的，
-            // 这样歌词能一直延伸到进度条底下，不会出现一条"分界带"。
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                beyondViewportPageCount = 1,
-            ) { page ->
-                if (page == 0) {
-                    CoverPage(
-                        song = song,
-                        state = state,
-                        actions = actions,
-                        pagerState = pagerState,
-                        onOpenQueue = { showQueue = true },
-                    )
-                } else {
-                    // 歌词页就是纯歌词：不放进度条和按钮，滑到这里只剩文字
-                    LyricsPage(
-                        state = state,
-                        lyricsState = lyricsState,
-                        actions = actions,
-                    )
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (previewInsets != null) {
+                            Modifier.padding(previewInsets)
+                        } else {
+                            Modifier
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        },
+                    ),
+            ) {
+                PlayerTopBar(
+                    song = song,
+                    page = pagerState.currentPage,
+                    onBack = onDismiss,
+                    onToggleLyrics = {
+                        scope.launch {
+                            pagerState.animateScrollToPage(if (pagerState.currentPage == 0) 1 else 0)
+                        }
+                    },
+                )
+
+                // Pager 直接铺到屏幕底部，底部控制层是浮在它上面的，
+                // 这样歌词能一直延伸到进度条底下，不会出现一条"分界带"。
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    beyondViewportPageCount = 1,
+                ) { page ->
+                    if (page == 0) {
+                        CoverPage(
+                            song = song,
+                            state = state,
+                            actions = actions,
+                            pagerState = pagerState,
+                            onOpenQueue = { showQueue = true },
+                        )
+                    } else {
+                        // 歌词页就是纯歌词：不放进度条和按钮，滑到这里只剩文字
+                        LyricsPage(
+                            state = state,
+                            lyricsState = lyricsState,
+                            actions = actions,
+                        )
+                    }
                 }
             }
-        }
 
-        QueuePanel(
-            visible = showQueue,
-            state = state,
-            onSelect = { index ->
-                actions.onPlayAt(index)
-                if (!state.isPlaying) actions.onTogglePlay()
-            },
-            onDismiss = { showQueue = false },
-        )
+            QueuePanel(
+                visible = showQueue,
+                state = state,
+                onSelect = { index ->
+                    actions.onPlayAt(index)
+                    if (!state.isPlaying) actions.onTogglePlay()
+                },
+                onDismiss = { showQueue = false },
+            )
+        }
     }
 }
+
+/** 返回手势：缩到 90%、往手指方向偏 16dp、四角变圆；后面的页面盖 32% 的暗色 */
+private const val BackMinScale = 0.9f
+private val BackShift = 16.dp
+private val BackCornerRadius = 28.dp
+private const val BackScrimAlpha = 0.32f
+
+/** 和 Material 3 的返回手势用同一条缓动曲线：起手快、越往后越慢 */
+private val BackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
+
+/** 歌词页往回滑时，往封面页方向最多拖出 30% */
+private const val LyricsBackPeek = 0.3f
 
 @Composable
 private fun PlayerTopBar(
