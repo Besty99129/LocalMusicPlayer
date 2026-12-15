@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -15,6 +16,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -356,6 +358,7 @@ private fun NowPlayingLayout(
                         CoverPage(
                             song = song,
                             state = state,
+                            lyricsState = lyricsState,
                             actions = actions,
                             palette = palette,
                             pagerState = pagerState,
@@ -467,6 +470,7 @@ private fun PlayerTopBar(
 private fun CoverPage(
     song: Song,
     state: PlaybackState,
+    lyricsState: LyricsUiState,
     actions: NowPlayingActions,
     palette: PlayerPaletteState,
     pagerState: PagerState,
@@ -517,6 +521,14 @@ private fun CoverPage(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // 正在唱的那句歌词：有歌词时占一行（没到第一句就留空），换句时淡入淡出
+            if (lyricsState is LyricsUiState.Ready) {
+                Spacer(Modifier.height(8.dp))
+                CoverLyricLine(
+                    lyrics = lyricsState.lyrics,
+                    positionMs = state.positionMs,
+                )
+            }
             Spacer(Modifier.height(18.dp))
 
             Column(
@@ -556,6 +568,35 @@ private fun CoverPage(
         } else {
             PortraitCoverLayout(viewportHeight = maxHeight, cover = cover, info = titleAndControls)
         }
+    }
+}
+
+/** 封面页上的一行当前歌词：只显示有时间轴的歌词，换句时淡入淡出，不改变高度 */
+@Composable
+private fun CoverLyricLine(lyrics: Lyrics, positionMs: Long) {
+    val line = remember(lyrics, positionMs) {
+        val index = lyrics.indexAt(positionMs)
+        lyrics.lines.getOrNull(index)?.text?.takeIf { it.isNotBlank() }.orEmpty()
+    }
+    val colors = AppTheme.colors
+    AnimatedContent(
+        targetState = line,
+        transitionSpec = {
+            fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(160, easing = FastOutSlowInEasing))
+        },
+        label = "coverLyric",
+    ) { text ->
+        Text(
+            text = text,
+            style = AppTheme.typography.subhead,
+            color = colors.secondaryLabel,
+            maxLines = 1,
+            minLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
