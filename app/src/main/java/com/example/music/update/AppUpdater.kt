@@ -118,17 +118,11 @@ class AppUpdater @Inject constructor(
                 val conf = remote.get()
                 val latest = source.latest(repo, includePrerelease = conf.isPreview)
                 store.edit { it[KEY_LAST_CHECK] = System.currentTimeMillis() }
-                val hasNewer = if (conf.isPreview) {
-                    // 预览通道：tag 变了就是新包（同一个版本号会反复出包，不比较版本号）
-                    latest.tag != store.data.first()[KEY_INSTALLED_TAG]
-                } else {
-                    Versions.isNewer(latest.version, BuildConfig.VERSION_NAME)
-                }
+                val hasNewer = UpdateRules.hasNewer(latest, BuildConfig.VERSION_NAME, conf.isPreview)
                 if (hasNewer) {
                     _checkState.value = CheckState.Available(latest)
                     val skipped = store.data.first()[KEY_SKIPPED]
-                    val skipKey = if (conf.isPreview) latest.tag else latest.version
-                    if (manual || skipped != skipKey) _prompt.value = latest
+                    if (manual || skipped != UpdateRules.skipKey(latest, conf.isPreview)) _prompt.value = latest
                 } else {
                     _checkState.value = CheckState.UpToDate
                 }
@@ -151,8 +145,9 @@ class AppUpdater @Inject constructor(
         // 预览通道：关掉弹窗就当"这个包我看过了"，在新包出现前不再打扰
         _prompt.value?.let { release ->
             scope.launch {
-                if (remote.get().isPreview) {
-                    store.edit { it[KEY_INSTALLED_TAG] = release.tag }
+                val conf = remote.get()
+                if (conf.isPreview) {
+                    store.edit { it[KEY_SKIPPED] = UpdateRules.skipKey(release, previewChannel = true) }
                 }
             }
         }
@@ -162,7 +157,7 @@ class AppUpdater @Inject constructor(
     fun skip(release: ReleaseInfo) {
         scope.launch {
             val conf = remote.get()
-            store.edit { it[KEY_SKIPPED] = if (conf.isPreview) release.tag else release.version }
+            store.edit { it[KEY_SKIPPED] = UpdateRules.skipKey(release, conf.isPreview) }
         }
         dismissPrompt()
     }
@@ -353,11 +348,6 @@ class AppUpdater @Inject constructor(
         URL(url).host ?: ""
     }.getOrDefault("")
 
-    /** 装完之后调用：记下装的是哪个 tag（预览通道用来判断有没有新包） */
-    fun markInstalled(releaseTag: String) {
-        scope.launch { store.edit { it[KEY_INSTALLED_TAG] = releaseTag } }
-    }
-
     private companion object {
         const val UPDATE_DIR = "updates"
         const val PREVIEW_CHECK_INTERVAL_MS = 60 * 60 * 1000L
@@ -366,6 +356,5 @@ class AppUpdater @Inject constructor(
         val KEY_LAST_CHECK = longPreferencesKey("last_check")
         val KEY_SKIPPED = stringPreferencesKey("skipped_version")
         val KEY_MIRROR = stringPreferencesKey("best_mirror")
-        val KEY_INSTALLED_TAG = stringPreferencesKey("installed_tag")
     }
 }

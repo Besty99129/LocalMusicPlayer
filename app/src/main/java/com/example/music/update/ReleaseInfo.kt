@@ -38,6 +38,37 @@ object Versions {
 
     fun normalize(tag: String): String = tag.trim().removePrefix("v").removePrefix("V")
 
+    /**
+     * 从 GitHub 发布的名称和标签里确定版本号。
+     * 预览工作流发布的标签是 `preview-123`，名称是 `v0.4.6-preview.123`；
+     * 名称能解析出版本号（如 `0.4.6`、`0.4.6-preview.123`）时优先用名称，否则退回标签。
+     */
+    fun fromRelease(name: String, tag: String): String {
+        val fromName = normalize(name)
+        return if (VERSION_NAME.matches(fromName)) fromName else normalize(tag)
+    }
+
+    private val VERSION_NAME = Regex("""\d+(\.\d+)+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?""")
+
     private fun parse(v: String): List<Int> =
         normalize(v).substringBefore('-').split('.').map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
+}
+
+/** 更新判断规则（纯逻辑，单元测试覆盖） */
+object UpdateRules {
+    /**
+     * 有没有新版本。
+     * - 正式通道：按版本号比较，当前是预览版（0.4.6-preview.3）时和 0.4.6 视为同一个版本。
+     * - 预览通道：精确比较版本名（同一版本号会反复出预览包，每个包版本名不同）；当前安装的包就是最新的，就不提示。
+     */
+    fun hasNewer(release: ReleaseInfo, installedVersionName: String, previewChannel: Boolean): Boolean =
+        if (previewChannel) {
+            release.version != installedVersionName
+        } else {
+            Versions.isNewer(release.version, installedVersionName)
+        }
+
+    /** "跳过 / 关闭弹窗后不再提示"记的是哪个键 */
+    fun skipKey(release: ReleaseInfo, previewChannel: Boolean): String =
+        if (previewChannel) release.tag else release.version
 }

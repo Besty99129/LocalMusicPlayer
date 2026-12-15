@@ -24,28 +24,32 @@ class GitHubReleaseSource @Inject constructor(
     private val remote: RemoteConfigStore,
 ) {
 
-    /** 正式通道：取 latest（不含 prerelease） */
+    /**
+     * 取最新发布。
+     * - 正式通道（[includePrerelease] = false）：先试 latest 接口（GitHub 保证它只返回正式版），
+     *   失败再列发布列表，挑版本号最大的稳定版。
+     * - 预览通道（[includePrerelease] = true）：latest 接口拿不到预览版，直接列发布列表，取最新发布的一条。
+     */
     suspend fun latest(repo: String, includePrerelease: Boolean = false): ReleaseInfo =
         withContext(Dispatchers.IO) {
             val conf = remote.get()
-            val templates = conf.apiTemplates.ifEmpty { NetMirrors.API_TEMPLATES }
             var lastError: Exception? = null
 
-            // 1. 先试 latest 接口
-            for (tpl in templates) {
-                val url = NetMirrors.expandRepo(tpl, repo)
-                try {
-                    val json = fetchJson(url)
-                    val info = parse(json, repo)
-                    if (info != null) return@withContext info
-                } catch (e: NoReleaseException) {
-                    lastError = e
-                } catch (e: Exception) {
-                    lastError = e
+            // 1. 正式通道先试 latest 接口（包含预览版的通道不能用它，它永远只返回正式版）
+            if (!includePrerelease) {
+                val templates = conf.apiTemplates.ifEmpty { NetMirrors.API_TEMPLATES }
+                for (tpl in templates) {
+                    val url = NetMirrors.expandRepo(tpl, repo)
+                    try {
+                        val info = parse(fetchJson(url), repo)
+                        if (info != null && !info.prerelease) return@withContext info
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
                 }
             }
 
-            // 2. latest 拿不到（例如只有 prerelease），退一步列发布列表自己挑
+            // 2. 列发布列表自己挑（预览通道只走这一步）
             val listTemplates = if (conf.apiTemplates.isEmpty()) {
                 NetMirrors.API_LIST_TEMPLATES
             } else {
@@ -54,8 +58,8 @@ class GitHubReleaseSource @Inject constructor(
             for (tpl in listTemplates) {
                 val url = NetMirrors.expandRepo(tpl, repo)
                 try {
-                    val list = fetchArray(url)
-                    val picked = pick(list, includePrerelease, repo)
+                    val releases = parseList(fetchArray(url), repo)
+                    val picked = ReleasePicker.pick(releases, includePrerelease)
                     if (picked != null) return@withContext picked
                 } catch (e: Exception) {
                     lastError = e
@@ -65,19 +69,9 @@ class GitHubReleaseSource @Inject constructor(
             throw lastError ?: NoReleaseException()
         }
 
-    /** 从发布列表里挑：正式通道取最新的非 prerelease，预览通道取最新的一条 */
-    private fun pick(list: JSONArray, includePrerelease: Boolean, repo: String): ReleaseInfo? {
-        var best: ReleaseInfo? = null
-        for (i in 0 until list.length()) {
-            val json = list.optJSONObject(i) ?: continue
-            if (json.optBoolean("draft")) continue
-            val isPre = json.optBoolean("prerelease")
-            if (isPre && !includePrerelease) continue
-            val info = parse(json, repo) ?: continue
-            if (best == null || Versions.isNewer(info.version, best.version)) best = info
-        }
-        return best
-    }
+    /** 解析发布列表；没有 APK 附件或是草稿的条目跳过 */
+    private fun parseList(list: JSONArray, repo: String): List<ReleaseInfo> =
+        (0 until list.length()).mapNotNull { i -> list.optJSONObject(i)?.let { parse(it, repo) } }
 
     private fun fetchJson(url: String): JSONObject {
         val text = httpGet(url)
@@ -115,8 +109,9 @@ class GitHubReleaseSource @Inject constructor(
         }
     }
 
-    /** 解析一个 release；没有 APK 附件返回 null（跳过这一条，而不是整体失败） */
+    /** 解析一个 release；草稿、没有 APK 附件返回 null（跳过这一条，而不是整体失败） */
     private fun parse(json: JSONObject, repo: String): ReleaseInfo? {
+        if (json.optBoolean("draft")) return null
         val tag = json.optString("tag_name")
         if (tag.isBlank()) return null
         val assets = json.optJSONArray("assets")
@@ -137,7 +132,7 @@ class GitHubReleaseSource @Inject constructor(
         }
         if (apkUrl.isEmpty()) return null
         return ReleaseInfo(
-            version = Versions.normalize(tag),
+            version = Versions.fromRelease(json.optString("name"), tag),
             tag = tag,
             title = json.optString("name").ifBlank { tag },
             notes = json.optString("body").trim(),
@@ -152,4 +147,19 @@ class GitHubReleaseSource @Inject constructor(
     private companion object {
         const val TIMEOUT_MS = 12_000
     }
+}
+
+/**
+ * 从 GitHub 发布列表里挑目标版本。列表是 `/releases` 返回的顺序，按创建时间从新到旧。
+ * - 正式通道：取版本号最大的稳定版（不用列表顺序，避免列表里混进旧版本或预览版）。
+ * - 预览通道：取最新发布的一条。不比较版本号——预览包的版本名是 `0.4.6-preview.123`、
+ *   标签是 `preview-123`，同一版本号会反复出包，只有列表顺序能分辨哪个更新。
+ */
+internal object ReleasePicker {
+    fun pick(releases: List<ReleaseInfo>, includePrerelease: Boolean): ReleaseInfo? =
+        if (includePrerelease) {
+            releases.firstOrNull()
+        } else {
+            releases.filter { !it.prerelease }.maxWithOrNull { a, b -> Versions.compare(a.version, b.version) }
+        }
 }

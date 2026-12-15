@@ -67,7 +67,7 @@ jobs:
       - name: Publish prerelease
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: preview-${{ github.run_number }}
+          tag_name: v${{ env.VERSION }}
           name: v${{ env.VERSION }}
           prerelease: true
           body: |
