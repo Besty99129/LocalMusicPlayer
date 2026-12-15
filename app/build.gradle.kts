@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.roborazzi)
 }
 
 // 签名信息：GitHub Actions 上用环境变量（来自仓库 Secrets），本机用 keystore.properties（不提交）
@@ -73,6 +74,30 @@ android {
         compose = true
         buildConfig = true
     }
+
+    testOptions {
+        unitTests {
+            // 截图测试（Robolectric）要用到 App 的资源和字体
+            isIncludeAndroidResources = true
+            all { test ->
+                test.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                // Robolectric 运行时还要下载系统镜像：本地走阿里云，CI 上走官方源
+                if (System.getenv("GITHUB_ACTIONS") != "true") {
+                    test.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/public")
+                    test.systemProperty("robolectric.dependency.repo.id", "aliyun")
+                }
+            }
+        }
+    }
+}
+
+// 截图测试只在执行 Roborazzi 任务（recordRoborazziDebug / verifyRoborazziDebug 等）时运行，
+// 普通的 testDebugUnitTest（包括 GitHub 发版时跑的那次）不跑，不拖慢也不影响发布。
+val runScreenshotTests = gradle.startParameter.taskNames.any { it.contains("Roborazzi", ignoreCase = true) }
+tasks.withType<Test>().configureEach {
+    if (!runScreenshotTests) {
+        filter { excludeTestsMatching("com.example.music.screenshot.*") }
+    }
 }
 
 ksp {
@@ -116,4 +141,11 @@ dependencies {
     implementation(libs.guava)
 
     testImplementation(libs.junit)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    debugImplementation(libs.compose.ui.test.manifest)
 }
