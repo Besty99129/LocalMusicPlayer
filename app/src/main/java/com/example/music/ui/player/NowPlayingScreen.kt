@@ -6,6 +6,8 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -155,18 +157,34 @@ import kotlin.coroutines.cancellation.CancellationException
  * 全屏播放页。切换使用 Material 的淡入 + 轻微上移，不再有 iOS 的下拉关闭手柄。
  * 向左滑动封面进入歌词页；在歌词页按返回键先回到封面。
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun NowPlayingSheet(
     visible: Boolean,
     state: PlaybackState,
     viewModel: PlayerViewModel,
     onDismiss: () -> Unit,
+    sharedTransitionScope: SharedTransitionScope? = null,
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 12 },
-        exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 12 },
+        // 只做淡入淡出：封面由共享元素从迷你播放条飞过来 / 飞回去，整页再上移会让目标位置在飞行中变化；
+        // 时长和封面飞行时间一致，否则淡入先结束，共享元素会被提前归位
+        enter = fadeIn(tween(NowPlayingTransitionMs, easing = FastOutSlowInEasing)),
+        exit = fadeOut(tween(NowPlayingTransitionMs, easing = FastOutSlowInEasing)),
     ) {
+        val visibilityScope = this
+        val artworkModifier = if (sharedTransitionScope != null) {
+            with(sharedTransitionScope) {
+                Modifier.sharedElement(
+                    sharedContentState = rememberSharedContentState(NowPlayingArtworkKey),
+                    animatedVisibilityScope = visibilityScope,
+                    boundsTransform = { _, _ -> tween(NowPlayingTransitionMs, easing = FastOutSlowInEasing) },
+                )
+            }
+        } else {
+            Modifier
+        }
         val lyricsState by viewModel.lyrics.collectAsStateWithLifecycle()
         val actions = remember(viewModel) {
             NowPlayingActions(
@@ -185,9 +203,19 @@ fun NowPlayingSheet(
             actions = actions,
             onDismiss = onDismiss,
             isClosing = !visible,
+            coverArtworkModifier = artworkModifier,
         )
     }
 }
+
+/** 迷你播放条封面 ↔ 播放页封面的共享元素 key */
+const val NowPlayingArtworkKey = "now_playing_artwork"
+
+/**
+ * 播放页展开 / 收起时长（毫秒）：封面飞行、播放页淡入淡出、迷你播放条收起 / 出现都用它，
+ * 三者时长一致，共享元素才会在过渡期间完整飞完，不会被提前归位。
+ */
+const val NowPlayingTransitionMs = 340
 
 /** 播放页上的所有操作。单独抽出来，预览和截图测试就不用依赖 ViewModel。 */
 @Stable
@@ -207,6 +235,7 @@ class NowPlayingActions(
  * @param isClosing 已经调用过 [onDismiss]、正在播放关闭动画
  * @param initialPage 0 为封面页，1 为歌词页
  * @param previewInsets 只给预览和截图测试用，模拟状态栏、导航栏的高度；正式运行时为 null，取系统的实际值
+ * @param coverArtworkModifier 封面图的附加修饰（正式运行时是共享元素，预览和截图测试不传）
  */
 @Composable
 fun NowPlayingContent(
@@ -218,6 +247,7 @@ fun NowPlayingContent(
     isClosing: Boolean = false,
     initialPage: Int = 0,
     previewInsets: PaddingValues? = null,
+    coverArtworkModifier: Modifier = Modifier,
 ) {
     val song = state.current ?: return
     // 播放页的配色跟随封面；App 其他页面仍然用用户选的主题色
@@ -234,6 +264,7 @@ fun NowPlayingContent(
             isClosing = isClosing,
             initialPage = initialPage,
             previewInsets = previewInsets,
+            coverArtworkModifier = coverArtworkModifier,
         )
     }
 }
@@ -250,6 +281,7 @@ private fun NowPlayingLayout(
     isClosing: Boolean,
     initialPage: Int,
     previewInsets: PaddingValues?,
+    coverArtworkModifier: Modifier,
 ) {
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 2 })
     val scope = rememberCoroutineScope()
@@ -363,6 +395,7 @@ private fun NowPlayingLayout(
                             palette = palette,
                             pagerState = pagerState,
                             onOpenQueue = { showQueue = true },
+                            artworkModifier = coverArtworkModifier,
                         )
                     } else {
                         // 歌词页就是纯歌词：不放进度条和按钮，滑到这里只剩文字
@@ -475,6 +508,7 @@ private fun CoverPage(
     palette: PlayerPaletteState,
     pagerState: PagerState,
     onOpenQueue: () -> Unit,
+    artworkModifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val colors = AppTheme.colors
@@ -495,7 +529,7 @@ private fun CoverPage(
                 shape = artworkShape,
                 placeholderText = song.title,
                 placeholderIconColor = colors.secondaryLabel,
-                modifier = Modifier
+                modifier = artworkModifier
                     .fillMaxSize()
                     .shadow(10.dp, artworkShape, ambientColor = Color.Black, spotColor = Color.Black),
             )

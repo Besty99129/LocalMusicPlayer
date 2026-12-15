@@ -46,6 +46,7 @@ fun MiniPlayer(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    artworkModifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
     Row(
@@ -64,7 +65,7 @@ fun MiniPlayer(
             artwork = song.artwork,
             shape = RoundedCornerShape(8.dp),
             placeholderText = song.title,
-            modifier = Modifier.size(44.dp),
+            modifier = artworkModifier.size(44.dp),
         )
         Column(
             Modifier
