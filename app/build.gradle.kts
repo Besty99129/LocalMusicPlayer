@@ -75,6 +75,12 @@ android {
         buildConfig = true
     }
 
+    lint {
+        // 新版 lifecycle 2.9.4 自带的这个检测器与 AGP 8.7.3 的 lint 不兼容（发布构建的 lintVital 会抛
+        // IncompatibleClassChangeError），关掉这一项，其余检查照常运行
+        disable += "NullSafeMutableLiveData"
+    }
+
     testOptions {
         unitTests {
             // 截图测试（Robolectric）要用到 App 的资源和字体
