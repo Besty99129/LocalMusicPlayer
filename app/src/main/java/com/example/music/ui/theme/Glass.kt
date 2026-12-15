@@ -6,7 +6,7 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeChild
+import dev.chrisbanes.haze.hazeEffect
 
 /**
  * iOS 风格毛玻璃：实时模糊背后的内容 + 半透明着色。
@@ -26,4 +26,4 @@ fun glassStyle(): HazeStyle {
 
 /** 在 [state] 对应的内容之上绘制毛玻璃。 */
 @Composable
-fun Modifier.glass(state: HazeState): Modifier = this.hazeChild(state = state, style = glassStyle())
+fun Modifier.glass(state: HazeState): Modifier = this.hazeEffect(state = state, style = glassStyle())

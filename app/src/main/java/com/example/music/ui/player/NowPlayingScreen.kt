@@ -144,8 +144,8 @@ import com.example.music.ui.theme.AppTheme
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -944,7 +944,7 @@ private fun LyricsPage(
             Modifier
                 .fillMaxSize()
                 .padding(bottom = LyricsBottomBarHeight)
-                .haze(hazeState),
+                .hazeSource(hazeState),
         ) {
             when (lyricsState) {
                 LyricsUiState.Loading -> CircularProgressIndicator(
@@ -1023,7 +1023,7 @@ private fun MiniProgressCard(
                 spotColor = Color.Black.copy(alpha = 0.35f),
             )
             .clip(shape)
-            .hazeChild(state = hazeState, style = glassStyle)
+            .hazeEffect(state = hazeState, style = glassStyle)
             .border(0.5.dp, if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.12f), shape)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {

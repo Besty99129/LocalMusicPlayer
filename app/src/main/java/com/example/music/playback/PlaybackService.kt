@@ -69,7 +69,7 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivity())
             .setCallback(SessionCallback())
-            .setBitmapLoader(ArtworkBitmapLoader(this, DataSourceBitmapLoader(this)))
+            .setBitmapLoader(ArtworkBitmapLoader(this, DataSourceBitmapLoader.Builder(this).build()))
             .build()
     }
 

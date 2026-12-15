@@ -44,7 +44,7 @@ import com.example.music.ui.common.LocalBottomBarPadding
 import com.example.music.ui.theme.AppTheme
 import com.example.music.ui.theme.glass
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeSource
 
 val NavBarHeight: Dp = 56.dp
 
@@ -83,7 +83,7 @@ fun LargeTitleScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .haze(hazeState),
+                .hazeSource(hazeState),
             contentPadding = PaddingValues(
                 top = statusTop + NavBarHeight,
                 bottom = LocalBottomBarPadding.current + 24.dp,

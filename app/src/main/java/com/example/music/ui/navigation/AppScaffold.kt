@@ -41,7 +41,7 @@ import com.example.music.ui.theme.AppTheme
 import com.example.music.ui.update.UpdateDialogHost
 import com.example.music.ui.update.UpdateViewModel
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeSource
 
 private val MiniPlayerGap = 8.dp
 
@@ -85,7 +85,7 @@ fun AppScaffold(
                 navController = navController,
                 modifier = Modifier
                     .fillMaxSize()
-                    .haze(hazeState),
+                    .hazeSource(hazeState),
             )
 
             Column(
