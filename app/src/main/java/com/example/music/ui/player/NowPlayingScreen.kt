@@ -1,7 +1,6 @@
 package com.example.music.ui.player
 
 import android.app.Activity
-import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
@@ -98,6 +97,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -110,12 +110,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import coil.imageLoader
 import coil.request.ImageRequest
-import coil.request.SuccessResult
 import com.example.music.R
 import com.example.music.core.model.PlaybackState
 import com.example.music.core.model.Song
@@ -220,6 +217,37 @@ fun NowPlayingContent(
     previewInsets: PaddingValues? = null,
 ) {
     val song = state.current ?: return
+    // 播放页的配色跟随封面；App 其他页面仍然用用户选的主题色
+    val palette = rememberPlayerPalette(song)
+    PlayerColors(palette) {
+        NowPlayingLayout(
+            song = song,
+            palette = palette,
+            state = state,
+            lyricsState = lyricsState,
+            actions = actions,
+            onDismiss = onDismiss,
+            modifier = modifier,
+            isClosing = isClosing,
+            initialPage = initialPage,
+            previewInsets = previewInsets,
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingLayout(
+    song: Song,
+    palette: PlayerPaletteState,
+    state: PlaybackState,
+    lyricsState: LyricsUiState,
+    actions: NowPlayingActions,
+    onDismiss: () -> Unit,
+    modifier: Modifier,
+    isClosing: Boolean,
+    initialPage: Int,
+    previewInsets: PaddingValues?,
+) {
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 2 })
     val scope = rememberCoroutineScope()
     var showQueue by rememberSaveable { mutableStateOf(false) }
@@ -288,7 +316,7 @@ fun NowPlayingContent(
                     }
                 },
         ) {
-            BlurredArtworkBackground(song)
+            BlurredArtworkBackground(song, palette)
 
             Column(
                 Modifier
@@ -328,6 +356,7 @@ fun NowPlayingContent(
                             song = song,
                             state = state,
                             actions = actions,
+                            palette = palette,
                             pagerState = pagerState,
                             onOpenQueue = { showQueue = true },
                         )
@@ -337,6 +366,7 @@ fun NowPlayingContent(
                             state = state,
                             lyricsState = lyricsState,
                             actions = actions,
+                            palette = palette,
                         )
                     }
                 }
@@ -437,21 +467,13 @@ private fun CoverPage(
     song: Song,
     state: PlaybackState,
     actions: NowPlayingActions,
+    palette: PlayerPaletteState,
     pagerState: PagerState,
     onOpenQueue: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val colors = AppTheme.colors
-    val tint = rememberArtworkTint(song)
     val panelShape = RoundedCornerShape(22.dp)
-    val brush = Brush.verticalGradient(
-        if (colors.isDark) {
-            listOf(tint.copy(alpha = 0.46f), tint.copy(alpha = 0.16f))
-        } else {
-            // 浅色：白玻璃打底，下半截带一点封面色，否则整块惨白、和背景分不出边界
-            listOf(Color.White.copy(alpha = 0.62f), tint.copy(alpha = 0.34f))
-        },
-    )
 
     val artworkShape = RoundedCornerShape(14.dp)
 
@@ -460,7 +482,7 @@ private fun CoverPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .glassPanel(brush, panelShape)
+                .glassPanel(palette, panelShape)
                 .padding(CoverPanelPadding),
         ) {
             ArtworkImage(
@@ -500,20 +522,25 @@ private fun CoverPage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .glassPanel(brush, panelShape)
+                    .glassPanel(palette, panelShape)
                     .padding(horizontal = 10.dp, vertical = 12.dp),
             ) {
-                ProgressSlider(
-                    positionMs = state.positionMs,
-                    durationMs = state.durationMs,
-                    onSeek = actions.onSeek,
-                )
-                TransportControls(
-                    state = state,
-                    actions = actions,
-                    onOpenQueue = onOpenQueue,
-                    compact = true,
-                )
+                AnimatedAccent(palette) {
+                    ProgressSlider(
+                        positionMs = state.positionMs,
+                        durationMs = state.durationMs,
+                        onSeek = actions.onSeek,
+                    )
+                }
+                AnimatedAccent(palette) {
+                    TransportControls(
+                        state = state,
+                        actions = actions,
+                        onAccent = palette.current.onAccent,
+                        onOpenQueue = onOpenQueue,
+                        compact = true,
+                    )
+                }
                 PageIndicator(
                     pagerState = pagerState,
                     onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
@@ -615,9 +642,12 @@ private fun LandscapeCoverLayout(
     }
 }
 
-/** 半透明面板：底色来自封面主色，外圈一层很淡的描边，看着像玻璃而不是纯色块 */
+/**
+ * 半透明面板：底色来自封面配色，外圈一层很淡的描边，看着像玻璃而不是纯色块。
+ * 颜色在绘制阶段读取，切歌渐变时只重绘、不重组。
+ */
 @Composable
-private fun Modifier.glassPanel(brush: Brush, shape: Shape): Modifier {
+private fun Modifier.glassPanel(palette: PlayerPaletteState, shape: Shape): Modifier {
     val border = if (AppTheme.colors.isDark) {
         Color.White.copy(alpha = 0.12f)
     } else {
@@ -625,55 +655,18 @@ private fun Modifier.glassPanel(brush: Brush, shape: Shape): Modifier {
     }
     return this
         .clip(shape)
-        .background(brush)
-        .border(0.5.dp, border, shape)
-}
-
-/**
- * 取封面主色：让 Coil 加载一张 24x24 的缩略图，逐像素求平均。
- * 失败或没有封面时退回一个中性深灰，不至于闪一下纯黑。
- */
-@Composable
-private fun rememberArtworkTint(song: Song): Color {
-    val context = LocalContext.current
-    var tint by remember(song.id) { mutableStateOf(Color(0xFF2E2E33)) }
-    LaunchedEffect(song.artwork) {
-        val artwork = song.artwork ?: return@LaunchedEffect
-        val request = ImageRequest.Builder(context)
-            .data(artwork)
-            .size(24)
-            .allowHardware(false)
-            .build()
-        val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
-        val drawable = (result as? SuccessResult)?.drawable ?: return@LaunchedEffect
-        val bitmap = runCatching { drawable.toBitmap(24, 24) }.getOrNull() ?: return@LaunchedEffect
-        tint = averageColor(bitmap)
-    }
-    return tint
-}
-
-private fun averageColor(bitmap: Bitmap): Color {
-    var red = 0L
-    var green = 0L
-    var blue = 0L
-    var count = 0
-    for (y in 0 until bitmap.height) {
-        for (x in 0 until bitmap.width) {
-            val pixel = bitmap.getPixel(x, y)
-            red += (pixel shr 16) and 0xFF
-            green += (pixel shr 8) and 0xFF
-            blue += pixel and 0xFF
-            count++
+        .drawBehind {
+            val colors = palette.current
+            drawRect(Brush.verticalGradient(listOf(colors.panelTop, colors.panelBottom)))
         }
-    }
-    if (count == 0) return Color(0xFF2E2E33)
-    return Color((red / count).toInt(), (green / count).toInt(), (blue / count).toInt())
+        .border(0.5.dp, border, shape)
 }
 
 @Composable
 private fun TransportControls(
     state: PlaybackState,
     actions: NowPlayingActions,
+    onAccent: Color,
     onOpenQueue: () -> Unit,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
@@ -693,7 +686,7 @@ private fun TransportControls(
             onClick = actions.onTogglePlay,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = accent,
-                contentColor = Color.White,
+                contentColor = onAccent,
             ),
             modifier = Modifier.size(playSize),
         ) {
@@ -936,6 +929,7 @@ private fun LyricsPage(
     state: PlaybackState,
     lyricsState: LyricsUiState,
     actions: NowPlayingActions,
+    palette: PlayerPaletteState,
 ) {
     // 歌词页的进度条做成一枚悬浮的深色毛玻璃卡片：模糊它背后的歌词
     val hazeState = remember { HazeState() }
@@ -963,7 +957,7 @@ private fun LyricsPage(
                     bottomInset = LyricsBottomBarHeight,
                 )
             }
-            EdgeFade(alignTop = true)
+            EdgeFade(alignTop = true, palette = palette)
         }
 
         MiniProgressCard(
@@ -971,6 +965,7 @@ private fun LyricsPage(
             durationMs = state.durationMs,
             onSeek = actions.onSeek,
             hazeState = hazeState,
+            glassStyle = darkGlassStyle(palette.target),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -981,14 +976,16 @@ private fun LyricsPage(
 /** 歌词列表要给底部浮层让出的高度 */
 private val LyricsBottomBarHeight = 96.dp
 
-/** 深色毛玻璃：背景是黑色 + 一层很淡的白色着色，模糊半径和主题玻璃一致 */
-@Composable
-private fun darkGlassStyle(): HazeStyle = HazeStyle(
-    backgroundColor = if (AppTheme.colors.isDark) Color.Black else Color.White,
-    tint = HazeTint(if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.55f)),
+/**
+ * 毛玻璃进度卡片的样式：底色和着色都取封面配色（深色模式偏暗、浅色模式偏白），模糊半径和主题玻璃一致。
+ * 用目标配色，切歌时直接换，不逐帧重组。
+ */
+private fun darkGlassStyle(palette: PlayerPalette): HazeStyle = HazeStyle(
+    backgroundColor = palette.backgroundBottom,
+    tint = HazeTint(palette.sheet.copy(alpha = 0.55f)),
     blurRadius = 24.dp,
     noiseFactor = 0f,
-    fallbackTint = HazeTint(if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.62f)),
+    fallbackTint = HazeTint(palette.sheet.copy(alpha = 0.9f)),
 )
 
 /**
@@ -1001,6 +998,7 @@ private fun MiniProgressCard(
     durationMs: Long,
     onSeek: (Long) -> Unit,
     hazeState: HazeState,
+    glassStyle: HazeStyle,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -1020,7 +1018,7 @@ private fun MiniProgressCard(
                 spotColor = Color.Black.copy(alpha = 0.35f),
             )
             .clip(shape)
-            .hazeChild(state = hazeState, style = darkGlassStyle())
+            .hazeChild(state = hazeState, style = glassStyle)
             .border(0.5.dp, if (AppTheme.colors.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.12f), shape)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -1219,10 +1217,9 @@ private suspend fun LazyListState.smoothScrollToItem(index: Int) {
     }
 }
 
-/** 歌词基色：深色模式白字，浅色模式用主题主文字色 */
+/** 歌词基色：播放页里的主文字色已经换成封面配色（深色模式近白、浅色模式近黑） */
 @Composable
-private fun lyricBaseColor(): Color =
-    if (AppTheme.colors.isDark) Color.White else AppTheme.colors.label
+private fun lyricBaseColor(): Color = AppTheme.colors.label
 
 /**
  * 一行歌词。当前行放大加粗明显跳出，越远越淡，视线自然落在中间那句上。
@@ -1320,44 +1317,38 @@ private fun NoLyrics(onReload: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun BoxScope.EdgeFade(alignTop: Boolean) {
-    // 渐变要跟着主题走：深色用黑、浅色用白，否则浅色主题下顶部会糊一条脏灰边
-    val shade = if (AppTheme.colors.isDark) Color.Black else Color.White
-    val brush = if (alignTop) {
-        Brush.verticalGradient(listOf(shade.copy(alpha = 0.42f), Color.Transparent))
-    } else {
-        Brush.verticalGradient(listOf(Color.Transparent, shade.copy(alpha = 0.42f)))
-    }
+private fun BoxScope.EdgeFade(alignTop: Boolean, palette: PlayerPaletteState) {
+    // 渐变用背景本身的颜色，否则彩色背景上会糊一条脏边；颜色在绘制阶段读取，切歌渐变时不重组
     Box(
         Modifier
             .align(if (alignTop) Alignment.TopCenter else Alignment.BottomCenter)
             .fillMaxWidth()
             .height(56.dp)
-            .background(brush),
+            .drawBehind {
+                val colors = palette.current
+                val shade = (if (alignTop) colors.backgroundTop else colors.backgroundBottom).copy(alpha = 0.42f)
+                val stops = if (alignTop) listOf(shade, Color.Transparent) else listOf(Color.Transparent, shade)
+                drawRect(Brush.verticalGradient(stops))
+            },
     )
 }
 
 /**
- * 背景：当前封面放大后重度模糊，再按主题压暗或提亮。
- * 深色模式压暗成黑底，浅色模式提亮成米白底 —— 播放页的背景会跟着主题走，不再是永远的深色。
+ * 背景：封面配色的渐变打底，上面是放大后重度模糊的封面，再盖一层同色的渐变遮罩
+ * （深色模式压暗、浅色模式提亮），模糊图只透出一点纹理，整体颜色由封面配色决定。
+ * 颜色都在绘制阶段读取，切歌渐变时只重绘、不重组。
  */
 @Composable
-private fun BlurredArtworkBackground(song: Song) {
+private fun BlurredArtworkBackground(song: Song, palette: PlayerPaletteState) {
     val context = LocalContext.current
-    val colors = AppTheme.colors
-    val dark = colors.isDark
-    val base = remember(song.id, dark) {
-        Color.hsv(
-            ((song.id * 37) % 360).toFloat(),
-            if (dark) 0.32f else 0.16f,
-            if (dark) 0.2f else 0.95f,
-        )
-    }
-    val bottom = if (dark) Color(0xFF101012) else colors.background
+    val dark = AppTheme.colors.isDark
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(base, bottom))),
+            .drawBehind {
+                val colors = palette.current
+                drawRect(Brush.verticalGradient(listOf(colors.backgroundTop, colors.backgroundBottom)))
+            },
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val request = remember(song.artwork) {
@@ -1377,26 +1368,33 @@ private fun BlurredArtworkBackground(song: Song) {
                     .blur(72.dp, BlurredEdgeTreatment.Unbounded),
             )
         }
-        val scrim = if (dark) {
-            listOf(
-                Color.Black.copy(alpha = 0.52f),
-                Color.Black.copy(alpha = 0.64f),
-                Color.Black.copy(alpha = 0.86f),
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.66f),
-                Color.White.copy(alpha = 0.80f),
-                Color.White.copy(alpha = 0.94f),
-            )
-        }
+        val scrimAlphas = if (dark) DarkScrimAlphas else LightScrimAlphas
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(scrim)),
+                .drawBehind {
+                    val colors = palette.current
+                    val middle = lerp(colors.backgroundTop, colors.backgroundBottom, 0.5f)
+                    drawRect(
+                        Brush.verticalGradient(
+                            listOf(
+                                colors.backgroundTop.copy(alpha = scrimAlphas[0]),
+                                middle.copy(alpha = scrimAlphas[1]),
+                                colors.backgroundBottom.copy(alpha = scrimAlphas[2]),
+                            ),
+                        ),
+                    )
+                },
         )
     }
 }
+
+/**
+ * 遮罩的不透明度（上、中、下）。深色模式比以前的纯黑遮罩略高一点：
+ * 遮罩本身带颜色、比黑色亮，这样白色封面上的白字也还有足够的对比度。
+ */
+private val DarkScrimAlphas = floatArrayOf(0.62f, 0.72f, 0.88f)
+private val LightScrimAlphas = floatArrayOf(0.66f, 0.80f, 0.94f)
 
 /** 播放页背景跟随主题：深色用白图标，浅色用深图标 */
 @Composable

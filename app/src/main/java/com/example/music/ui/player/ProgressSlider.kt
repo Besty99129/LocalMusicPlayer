@@ -47,8 +47,8 @@ fun ProgressSlider(
             },
             valueRange = 0f..duration.toFloat(),
             colors = SliderDefaults.colors(
-                thumbColor = AppTheme.colors.label,
-                activeTrackColor = AppTheme.colors.label,
+                thumbColor = AppTheme.colors.accent,
+                activeTrackColor = AppTheme.colors.accent,
                 inactiveTrackColor = AppTheme.colors.tertiaryLabel.copy(alpha = 0.45f),
                 activeTickColor = Color.Transparent,
                 inactiveTickColor = Color.Transparent,

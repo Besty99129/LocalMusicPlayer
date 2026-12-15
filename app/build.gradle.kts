@@ -130,6 +130,7 @@ dependencies {
 
     implementation(libs.datastore.preferences)
     implementation(libs.coil.compose)
+    implementation(libs.androidx.palette)
     implementation(libs.haze)
     implementation(libs.reorderable)
 

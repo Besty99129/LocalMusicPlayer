@@ -13,6 +13,7 @@ media3 = "1.5.1"
 room = "2.6.1"
 datastore = "1.1.1"
 coil = "2.7.0"
+palette = "1.0.0"
 haze = "1.1.1"
 coroutines = "1.9.0"
 serialization = "1.7.3"
@@ -50,6 +51,7 @@ room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 
 datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 coil-compose = { module = "io.coil-kt:coil-compose", version.ref = "coil" }
+androidx-palette = { module = "androidx.palette:palette-ktx", version.ref = "palette" }
 haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
