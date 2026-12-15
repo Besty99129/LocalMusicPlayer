@@ -2,7 +2,7 @@
 
 - 日期：2026-12-15
 - 分支：`feature/ui-foundation`（基于 `main` 的 `4ddfbab`）
-- 状态：方案已确认，实现中
+- 状态：已完成（后续的预览通道修复、依赖升级和体验优化见 `docs/upgrade-and-polish.md`）
 
 ## 背景
 
@@ -71,7 +71,7 @@
 
 ## 不在本次范围
 
-预览通道修复、依赖升级（Compose、Haze、Media3）、共享元素动画、歌名下显示当前歌词。
+预览通道修复、依赖升级（Compose、Haze、Media3）、共享元素动画、歌名下显示当前歌词。这些已在 `docs/upgrade-and-polish.md` 中完成。
 
 ## 验证
 
