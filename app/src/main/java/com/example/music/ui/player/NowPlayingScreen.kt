@@ -563,6 +563,9 @@ private val CoverPanelPadding = 6.dp
 private val MinCoverSize = 120.dp
 private val CoverMinTopGap = 4.dp
 private val CoverMinMiddleGap = 12.dp
+
+/** 控制面板和屏幕底边之间的距离：没有导航栏高度的设备上，面板也不会贴着屏幕底边 */
+private val CoverBottomGap = 8.dp
 private const val CoverSlot = "cover"
 private const val InfoSlot = "info"
 
@@ -593,17 +596,18 @@ private fun PortraitCoverLayout(
             .measure(Constraints(minWidth = width, maxWidth = width))
         val minTop = CoverMinTopGap.roundToPx()
         val minMiddle = CoverMinMiddleGap.roundToPx()
-        val room = viewport - infoPlaceable.height - minTop - minMiddle
+        val bottom = CoverBottomGap.roundToPx()
+        val room = viewport - infoPlaceable.height - minTop - minMiddle - bottom
         val side = minOf(width, room).coerceAtLeast(minOf(MinCoverSize.roundToPx(), width))
         val coverPlaceable = measurables.first { it.layoutId == CoverSlot }
             .measure(Constraints.fixed(side, side))
 
-        val height = maxOf(viewport, side + infoPlaceable.height + minTop + minMiddle)
-        val extra = height - side - infoPlaceable.height
+        val height = maxOf(viewport, side + infoPlaceable.height + minTop + minMiddle + bottom)
+        val extra = height - side - infoPlaceable.height - bottom
         val top = (extra / 3).coerceIn(minTop, (extra - minMiddle).coerceAtLeast(minTop))
         layout(width, height) {
             coverPlaceable.place((width - side) / 2, top)
-            infoPlaceable.place(0, height - infoPlaceable.height)
+            infoPlaceable.place(0, height - bottom - infoPlaceable.height)
         }
     }
 }
