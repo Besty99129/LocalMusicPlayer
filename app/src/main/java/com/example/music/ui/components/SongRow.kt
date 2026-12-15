@@ -11,9 +11,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +35,7 @@ import com.example.music.ui.theme.AppTheme
 
 private val ArtworkSize = 48.dp
 private val RowStart = 16.dp
+private val RowMinHeight = 64.dp
 
 /**
  * 歌曲行：圆角小封面 + 标题 + 副标题；正在播放的歌曲用主色高亮。
@@ -64,7 +64,7 @@ fun SongRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .heightIn(min = RowMinHeight)
             .background(colors.background)
             .then(if (enabled) Modifier.pressHighlight(onLongClick = onLongClick, onClick = onClick) else Modifier)
             .alpha(if (enabled) 1f else 0.4f),
@@ -94,11 +94,16 @@ fun SongRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
+                .heightIn(min = RowMinHeight)
                 .padding(start = 12.dp)
                 .bottomDivider(showDivider, startIndent = 0.dp),
         ) {
-            Column(Modifier.weight(1f)) {
+            // 字体调大时两行文字会超过 64dp，这里的上下留白保证行高跟着撑开
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(vertical = 8.dp),
+            ) {
                 Text(
                     text = song.title,
                     style = AppTheme.typography.body,

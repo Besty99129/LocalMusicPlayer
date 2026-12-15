@@ -7,7 +7,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,6 +42,7 @@ import com.example.music.ui.components.AlphabetIndexBar
 import com.example.music.ui.components.EmptyState
 import com.example.music.ui.components.LargeTitleScreen
 import com.example.music.ui.components.LetterHeader
+import com.example.music.ui.components.NavBarHeight
 import com.example.music.ui.components.NavTextButton
 import com.example.music.ui.components.PlayShuffleButtons
 import com.example.music.ui.components.SongRow
@@ -151,6 +155,8 @@ fun SongListScreen(
             },
             overlay = {
                 if (showIndex && !selecting) {
+                    // 只占顶栏和底栏之间的可见区域，避免被迷你播放条和标签栏盖住
+                    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                     AlphabetIndexBar(
                         letters = sections.map { it.letter },
                         onSelect = { letter ->
@@ -158,7 +164,7 @@ fun SongListScreen(
                         },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(end = 2.dp),
+                            .padding(top = statusTop + NavBarHeight, bottom = baseBottomPadding, end = 2.dp),
                     )
                 }
                 AnimatedVisibility(

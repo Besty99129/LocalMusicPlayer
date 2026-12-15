@@ -65,11 +65,20 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -152,20 +161,53 @@ fun NowPlayingSheet(
         enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 12 },
         exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 12 },
     ) {
-        NowPlayingScreen(state = state, viewModel = viewModel, onDismiss = onDismiss)
+        val lyricsState by viewModel.lyrics.collectAsStateWithLifecycle()
+        val actions = remember(viewModel) {
+            NowPlayingActions(
+                onTogglePlay = viewModel::togglePlayPause,
+                onPrevious = viewModel::previous,
+                onNext = viewModel::next,
+                onSeek = viewModel::seekTo,
+                onPlayModeChange = viewModel::setPlayMode,
+                onPlayAt = viewModel::playAt,
+                onReloadLyrics = viewModel::reloadLyrics,
+            )
+        }
+        NowPlayingContent(state = state, lyricsState = lyricsState, actions = actions, onDismiss = onDismiss)
     }
 }
 
+/** 播放页上的所有操作。单独抽出来，预览和截图测试就不用依赖 ViewModel。 */
+@Stable
+class NowPlayingActions(
+    val onTogglePlay: () -> Unit = {},
+    val onPrevious: () -> Unit = {},
+    val onNext: () -> Unit = {},
+    val onSeek: (Long) -> Unit = {},
+    val onPlayModeChange: (PlayMode) -> Unit = {},
+    val onPlayAt: (Int) -> Unit = {},
+    val onReloadLyrics: () -> Unit = {},
+)
+
+/**
+ * 播放页内容（封面页 + 歌词页 + 播放列表抽屉）。
+ *
+ * @param initialPage 0 为封面页，1 为歌词页
+ * @param previewInsets 只给预览和截图测试用，模拟状态栏、导航栏的高度；正式运行时为 null，取系统的实际值
+ */
 @Composable
-private fun NowPlayingScreen(
+fun NowPlayingContent(
     state: PlaybackState,
-    viewModel: PlayerViewModel,
+    lyricsState: LyricsUiState,
+    actions: NowPlayingActions,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    initialPage: Int = 0,
+    previewInsets: PaddingValues? = null,
 ) {
     val song = state.current ?: return
-    val pagerState = rememberPagerState(pageCount = { 2 })
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 2 })
     val scope = rememberCoroutineScope()
-    val lyricsState by viewModel.lyrics.collectAsStateWithLifecycle()
     var showQueue by rememberSaveable { mutableStateOf(false) }
 
     BackHandler {
@@ -177,14 +219,21 @@ private fun NowPlayingScreen(
     }
     LightSystemBarIcons()
 
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize()) {
         BlurredArtworkBackground(song)
 
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .then(
+                    if (previewInsets != null) {
+                        Modifier.padding(previewInsets)
+                    } else {
+                        Modifier
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                    },
+                ),
         ) {
             PlayerTopBar(
                 song = song,
@@ -210,7 +259,7 @@ private fun NowPlayingScreen(
                     CoverPage(
                         song = song,
                         state = state,
-                        viewModel = viewModel,
+                        actions = actions,
                         pagerState = pagerState,
                         onOpenQueue = { showQueue = true },
                     )
@@ -219,7 +268,7 @@ private fun NowPlayingScreen(
                     LyricsPage(
                         state = state,
                         lyricsState = lyricsState,
-                        viewModel = viewModel,
+                        actions = actions,
                     )
                 }
             }
@@ -229,8 +278,8 @@ private fun NowPlayingScreen(
             visible = showQueue,
             state = state,
             onSelect = { index ->
-                viewModel.playAt(index)
-                if (!state.isPlaying) viewModel.togglePlayPause()
+                actions.onPlayAt(index)
+                if (!state.isPlaying) actions.onTogglePlay()
             },
             onDismiss = { showQueue = false },
         )
@@ -249,7 +298,7 @@ private fun PlayerTopBar(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .heightIn(min = 56.dp)
             .padding(horizontal = 4.dp),
     ) {
         // 收起播放页（和 QQ 音乐 / Apple Music 一致：左上角是向下箭头，不是返回箭头）
@@ -294,22 +343,19 @@ private fun PlayerTopBar(
 }
 
 /**
- * 悬浮在页面之上的底部条：只有进度条 + 页指示器，两页共用、位置完全一致。
- *
- * 播放控制没有放这里 —— 它是封面页内容的一部分（见 [CoverPage]），
- * 所以歌词页底部就是"一条进度条"，不会空出一大块，也不会和歌词打架。
- */
-/**
  * 封面页：封面面板 →（歌名、歌手）→ 控制面板。
  *
  * 封面单独一块玻璃面板（四周内边距相等，像装裱），歌名和歌手放在两块面板之间的
  * 背景上，下面那块控制面板做得更紧凑一些。
+ *
+ * 排版先量下半部分的实际高度，封面只用剩下的空间（见 [PortraitCoverLayout]）；
+ * 横屏时改成左右两栏（见 [LandscapeCoverLayout]）。任何尺寸都不会裁掉内容。
  */
 @Composable
 private fun CoverPage(
     song: Song,
     state: PlaybackState,
-    viewModel: PlayerViewModel,
+    actions: NowPlayingActions,
     pagerState: PagerState,
     onOpenQueue: () -> Unit,
 ) {
@@ -326,82 +372,164 @@ private fun CoverPage(
         },
     )
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val horizontalPadding = 8.dp
-        val panelPadding = 6.dp
-        val maxArtwork = (maxWidth - horizontalPadding * 2 - panelPadding * 2).coerceAtLeast(80.dp)
-        // 封面同时受宽度和高度限制：长屏手机上宽度先到顶，多出来的高度留给下面的弹性间距
-        val artworkSize = minOf(maxArtwork, maxHeight * 0.72f).coerceAtLeast(96.dp)
-        val artworkShape = RoundedCornerShape(14.dp)
+    val artworkShape = RoundedCornerShape(14.dp)
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+    val cover: @Composable () -> Unit = {
+        // 封面：单独一块面板，四周内边距完全相同；边长由外层排版决定
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = horizontalPadding, vertical = 4.dp),
+                .glassPanel(brush, panelShape)
+                .padding(CoverPanelPadding),
         ) {
-            // 封面：单独一块面板，四周内边距完全相同
-            Box(
+            ArtworkImage(
+                artwork = song.artwork,
+                shape = artworkShape,
+                placeholderText = song.title,
+                placeholderIconColor = colors.secondaryLabel,
                 modifier = Modifier
+                    .fillMaxSize()
+                    .shadow(10.dp, artworkShape, ambientColor = Color.Black, spotColor = Color.Black),
+            )
+        }
+    }
+    val titleAndControls: @Composable () -> Unit = {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = song.title,
+                style = AppTheme.typography.title2,
+                color = colors.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = song.artist,
+                style = AppTheme.typography.body,
+                color = colors.secondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(18.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
                     .glassPanel(brush, panelShape)
-                    .padding(panelPadding),
+                    .padding(horizontal = 10.dp, vertical = 12.dp),
             ) {
-                ArtworkImage(
-                    artwork = song.artwork,
-                    shape = artworkShape,
-                    placeholderText = song.title,
-                    placeholderIconColor = colors.secondaryLabel,
-                    modifier = Modifier
-                        .size(artworkSize)
-                        .shadow(10.dp, artworkShape, ambientColor = Color.Black, spotColor = Color.Black),
+                ProgressSlider(
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    onSeek = actions.onSeek,
+                )
+                TransportControls(
+                    state = state,
+                    actions = actions,
+                    onOpenQueue = onOpenQueue,
+                    compact = true,
+                )
+                PageIndicator(
+                    pagerState = pagerState,
+                    onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
                 )
             }
+        }
+    }
 
-            // 标题和播放控制作为下半组：空白被 SpaceBetween 均分成上下两段，
-            // 不像之前那样全部堆成一段断层
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = song.title,
-                    style = AppTheme.typography.title2,
-                    color = colors.label,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = song.artist,
-                    style = AppTheme.typography.body,
-                    color = colors.secondaryLabel,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(18.dp))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth > maxHeight) {
+            LandscapeCoverLayout(width = maxWidth, height = maxHeight, cover = cover, info = titleAndControls)
+        } else {
+            PortraitCoverLayout(viewportHeight = maxHeight, cover = cover, info = titleAndControls)
+        }
+    }
+}
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .glassPanel(brush, panelShape)
-                        .padding(horizontal = 10.dp, vertical = 12.dp),
-                ) {
-                    ProgressSlider(
-                        positionMs = state.positionMs,
-                        durationMs = state.durationMs,
-                        onSeek = viewModel::seekTo,
-                    )
-                    TransportControls(
-                        state = state,
-                        viewModel = viewModel,
-                        onOpenQueue = onOpenQueue,
-                        compact = true,
-                    )
-                    PageIndicator(
-                        pagerState = pagerState,
-                        onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
-                    )
-                }
-            }
+private val CoverPagePadding = 8.dp
+private val CoverPanelPadding = 6.dp
+private val MinCoverSize = 120.dp
+private val CoverMinTopGap = 4.dp
+private val CoverMinMiddleGap = 12.dp
+private const val CoverSlot = "cover"
+private const val InfoSlot = "info"
+
+/**
+ * 竖屏：先按实际高度量出歌名和控制面板，剩下的高度才给封面（正方形）。
+ * 宽度先到顶时，多出来的高度按 1:2 分到封面上方和下方；
+ * 屏幕太矮、剩下的空间不够 [MinCoverSize] 时，封面保持最小尺寸，整页改成可以上下滚动。
+ */
+@Composable
+private fun PortraitCoverLayout(
+    viewportHeight: Dp,
+    cover: @Composable () -> Unit,
+    info: @Composable () -> Unit,
+) {
+    Layout(
+        content = {
+            Box(Modifier.layoutId(CoverSlot)) { cover() }
+            Box(Modifier.layoutId(InfoSlot)) { info() }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = CoverPagePadding),
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val viewport = viewportHeight.roundToPx()
+        val infoPlaceable = measurables.first { it.layoutId == InfoSlot }
+            .measure(Constraints(minWidth = width, maxWidth = width))
+        val minTop = CoverMinTopGap.roundToPx()
+        val minMiddle = CoverMinMiddleGap.roundToPx()
+        val room = viewport - infoPlaceable.height - minTop - minMiddle
+        val side = minOf(width, room).coerceAtLeast(minOf(MinCoverSize.roundToPx(), width))
+        val coverPlaceable = measurables.first { it.layoutId == CoverSlot }
+            .measure(Constraints.fixed(side, side))
+
+        val height = maxOf(viewport, side + infoPlaceable.height + minTop + minMiddle)
+        val extra = height - side - infoPlaceable.height
+        val top = (extra / 3).coerceIn(minTop, (extra - minMiddle).coerceAtLeast(minTop))
+        layout(width, height) {
+            coverPlaceable.place((width - side) / 2, top)
+            infoPlaceable.place(0, height - infoPlaceable.height)
+        }
+    }
+}
+
+/** 横屏（宽大于高）：左边封面，右边歌名和控制面板；右边放不下时可以上下滚动 */
+@Composable
+private fun LandscapeCoverLayout(
+    width: Dp,
+    height: Dp,
+    cover: @Composable () -> Unit,
+    info: @Composable () -> Unit,
+) {
+    val side = minOf(height - CoverPagePadding * 2, width * 0.42f).coerceAtLeast(MinCoverSize.coerceAtMost(height))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+    ) {
+        Box(Modifier.size(side)) { cover() }
+        Spacer(Modifier.width(20.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = height),
+            ) { info() }
         }
     }
 }
@@ -464,7 +592,7 @@ private fun averageColor(bitmap: Bitmap): Color {
 @Composable
 private fun TransportControls(
     state: PlaybackState,
-    viewModel: PlayerViewModel,
+    actions: NowPlayingActions,
     onOpenQueue: () -> Unit,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
@@ -478,10 +606,10 @@ private fun TransportControls(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth(),
     ) {
-        PlayModeButton(mode = state.playMode, onSelect = viewModel::setPlayMode, iconSize = sideIcon)
-        TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), viewModel::previous, sideIcon)
+        PlayModeButton(mode = state.playMode, onSelect = actions.onPlayModeChange, iconSize = sideIcon)
+        TransportButton(Icons.Rounded.SkipPrevious, stringResource(R.string.action_previous), actions.onPrevious, sideIcon)
         FilledIconButton(
-            onClick = viewModel::togglePlayPause,
+            onClick = actions.onTogglePlay,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = accent,
                 contentColor = Color.White,
@@ -494,7 +622,7 @@ private fun TransportControls(
                 modifier = Modifier.size(playIcon),
             )
         }
-        TransportButton(Icons.Rounded.SkipNext, stringResource(R.string.action_next), viewModel::next, sideIcon)
+        TransportButton(Icons.Rounded.SkipNext, stringResource(R.string.action_next), actions.onNext, sideIcon)
         ModeButton(
             icon = QueueMusicIcon,
             description = stringResource(R.string.action_queue),
@@ -566,16 +694,18 @@ private fun PlayModeMenu(
     val colors = AppTheme.colors
     val density = LocalDensity.current
     val menuWidth = 176.dp
-    val menuHeight = 156.dp
     val shape = RoundedCornerShape(14.dp)
     val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
+    // 按菜单实际量出来的高度放在按钮正上方：字体调大后菜单变高，也不会盖住按钮
+    val positionProvider = remember(density) {
+        AboveAnchorPositionProvider(
+            startShiftPx = with(density) { 6.dp.roundToPx() },
+            gapPx = with(density) { 8.dp.roundToPx() },
+        )
+    }
 
     Popup(
-        alignment = Alignment.TopStart,
-        offset = IntOffset(
-            with(density) { (-6).dp.roundToPx() },
-            with(density) { -menuHeight.roundToPx() - 8.dp.roundToPx() },
-        ),
+        popupPositionProvider = positionProvider,
         properties = PopupProperties(focusable = true),
         onDismissRequest = onDismiss,
     ) {
@@ -604,6 +734,24 @@ private fun PlayModeMenu(
     }
 }
 
+/** 把弹出菜单放在锚点（按钮）正上方，左边略微外扩；超出窗口时往里收 */
+private class AboveAnchorPositionProvider(
+    private val startShiftPx: Int,
+    private val gapPx: Int,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val x = (anchorBounds.left - startShiftPx).coerceIn(0, maxX)
+        val y = (anchorBounds.top - gapPx - popupContentSize.height).coerceAtLeast(0)
+        return IntOffset(x, y)
+    }
+}
+
 @Composable
 private fun PlayModeRow(mode: PlayMode, selected: Boolean, onClick: () -> Unit) {
     val colors = AppTheme.colors
@@ -611,9 +759,9 @@ private fun PlayModeRow(mode: PlayMode, selected: Boolean, onClick: () -> Unit) 
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .heightIn(min = 44.dp)
             .pressHighlight(onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 4.dp),
     ) {
         Icon(
             imageVector = mode.icon(),
@@ -706,7 +854,7 @@ private fun PageIndicator(pagerState: PagerState, onSelect: (Int) -> Unit) {
 private fun LyricsPage(
     state: PlaybackState,
     lyricsState: LyricsUiState,
-    viewModel: PlayerViewModel,
+    actions: NowPlayingActions,
 ) {
     // 歌词页的进度条做成一枚悬浮的深色毛玻璃卡片：模糊它背后的歌词
     val hazeState = remember { HazeState() }
@@ -724,13 +872,13 @@ private fun LyricsPage(
                     modifier = Modifier.align(Alignment.Center),
                 )
                 LyricsUiState.None -> NoLyrics(
-                    onReload = viewModel::reloadLyrics,
+                    onReload = actions.onReloadLyrics,
                     modifier = Modifier.align(Alignment.Center),
                 )
                 is LyricsUiState.Ready -> SyncedLyrics(
                     lyrics = lyricsState.lyrics,
                     positionMs = state.positionMs,
-                    onSeek = viewModel::seekTo,
+                    onSeek = actions.onSeek,
                     bottomInset = LyricsBottomBarHeight,
                 )
             }
@@ -740,7 +888,7 @@ private fun LyricsPage(
         MiniProgressCard(
             positionMs = state.positionMs,
             durationMs = state.durationMs,
-            onSeek = viewModel::seekTo,
+            onSeek = actions.onSeek,
             hazeState = hazeState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

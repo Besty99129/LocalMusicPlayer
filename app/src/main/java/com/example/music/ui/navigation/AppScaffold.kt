@@ -21,6 +21,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,8 +65,12 @@ fun AppScaffold(
     val current = state.current
     val nowPlaying = remember(current?.id, state.isPlaying) { NowPlayingInfo(current?.id, state.isPlaying) }
     val bottomInset = tabBarBottomInset()
-    val bottomPadding = TabBarContentHeight + bottomInset +
+    val estimatedBottomPadding = TabBarContentHeight + bottomInset +
         if (current != null) MiniPlayerHeight + MiniPlayerGap * 2 else 0.dp
+    // 迷你播放条和标签栏都只有最小高度，系统字体调大后会变高，所以再取一次实测高度
+    val density = LocalDensity.current
+    var measuredBottomBar by remember { mutableStateOf(0.dp) }
+    val bottomPadding = maxOf(estimatedBottomPadding, measuredBottomBar)
 
     CompositionLocalProvider(
         LocalBottomBarPadding provides bottomPadding,
@@ -85,7 +91,8 @@ fun AppScaffold(
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .onSizeChanged { measuredBottomBar = with(density) { it.height.toDp() } },
             ) {
                 AnimatedVisibility(
                     visible = current != null,

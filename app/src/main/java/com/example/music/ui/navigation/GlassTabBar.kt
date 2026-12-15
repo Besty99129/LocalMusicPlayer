@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,11 +46,10 @@ fun GlassTabBar(
             .glass(hazeState)
             .topDivider(),
     ) {
+        // 每个标签至少 60dp 高；系统字体调大时跟着文字撑高，标签文字不会被裁掉
         Row(
             horizontalArrangement = Arrangement.SpaceEvenly,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(TabBarContentHeight),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             TopLevelDestination.entries.forEach { destination ->
                 val selected = isSelected(destination)
@@ -59,9 +58,9 @@ fun GlassTabBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
+                        .heightIn(min = TabBarContentHeight)
                         .bounceClick(haptic = false) { onSelect(destination) }
-                        .padding(top = 8.dp),
+                        .padding(top = 8.dp, bottom = 4.dp),
                 ) {
                     Icon(destination.icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
                     Spacer(Modifier.height(3.dp))

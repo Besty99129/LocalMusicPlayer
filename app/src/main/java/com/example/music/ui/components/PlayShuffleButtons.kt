@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,10 +50,11 @@ private fun PillButton(icon: ImageVector, label: String, onClick: () -> Unit, mo
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .bounceClick(pressedScale = 0.96f, onClick = onClick)
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.fill),
+            .background(colors.fill)
+            .padding(vertical = 6.dp),
     ) {
         Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(6.dp))
