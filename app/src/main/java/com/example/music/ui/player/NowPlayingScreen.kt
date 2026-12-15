@@ -6,7 +6,6 @@ import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -96,6 +95,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1133,7 +1133,8 @@ private fun SyncedLyrics(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 32.dp, vertical = verticalPadding),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            // 非当前行按 22sp 排版再缩小，自带上下留白，所以行间距比以前小
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             itemsIndexed(lyrics.lines, key = { index, _ -> index }) { index, line ->
@@ -1218,14 +1219,17 @@ private suspend fun LazyListState.smoothScrollToItem(index: Int) {
     }
 }
 
-/**
- * 一行歌词。当前行放大加粗明显跳出，越远越淡，视线自然落在中间那句上。
- */
 /** 歌词基色：深色模式白字，浅色模式用主题主文字色 */
 @Composable
 private fun lyricBaseColor(): Color =
     if (AppTheme.colors.isDark) Color.White else AppTheme.colors.label
 
+/**
+ * 一行歌词。当前行放大加粗明显跳出，越远越淡，视线自然落在中间那句上。
+ *
+ * 所有行都按当前行的字号排版，其他行只在绘制时缩小（graphicsLayer）：
+ * 换到下一句时只播缩放和透明度动画，不用逐帧重新排版，列表里各行的高度也不会跟着跳。
+ */
 @Composable
 private fun LyricRow(
     line: LyricLine,
@@ -1234,35 +1238,55 @@ private fun LyricRow(
     clickable: Boolean,
     onClick: () -> Unit,
 ) {
+    val targetScale = when {
+        isCurrent -> 1f
+        distance <= 1 -> NearLyricScale
+        else -> FarLyricScale
+    }
     val targetAlpha = when {
         isCurrent -> 1f
         distance <= 1 -> 0.58f
         distance <= 3 -> 0.38f
         else -> 0.22f
     }
-    val color by animateColorAsState(
-        targetValue = lyricBaseColor().copy(alpha = targetAlpha),
-        animationSpec = tween(260, easing = FastOutSlowInEasing),
-        label = "lyricColor",
-    )
-    val size by animateFloatAsState(
-        targetValue = if (isCurrent) 22f else if (distance <= 1) 15.5f else 14.5f,
+    // 这两个值只在 graphicsLayer 里读取，动画进行时不会触发重组
+    val lineScale by animateFloatAsState(
+        targetValue = targetScale,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
-        label = "lyricSize",
+        label = "lyricScale",
+    )
+    val lineAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "lyricAlpha",
     )
     Text(
         text = line.text,
-        color = color,
-        fontSize = size.sp,
-        lineHeight = (size * 1.42f).sp,
+        color = lyricBaseColor(),
+        fontSize = LyricFontSize,
+        lineHeight = LyricLineHeight,
         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
         textAlign = TextAlign.Center,
         modifier = Modifier
             .fillMaxWidth()
             .then(if (clickable) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = 2.dp),
+            .padding(vertical = 2.dp)
+            .graphicsLayer {
+                scaleX = lineScale
+                scaleY = lineScale
+                alpha = lineAlpha
+                // 文字本身不重叠，直接按透明度绘制，省掉每行一块离屏缓冲
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            },
     )
 }
+
+private val LyricFontSize = 22.sp
+private val LyricLineHeight = 31.sp
+
+/** 非当前行的视觉字号：相邻行约 15.5sp，更远的约 14.5sp（和以前一致） */
+private const val NearLyricScale = 15.5f / 22f
+private const val FarLyricScale = 14.5f / 22f
 
 @Composable
 private fun NoLyrics(onReload: () -> Unit, modifier: Modifier = Modifier) {
