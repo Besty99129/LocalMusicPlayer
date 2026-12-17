@@ -1,113 +1,147 @@
 package com.example.music.scanner
 
 import android.content.Context
-import android.media.MediaScannerConnection
+import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Environment
 import android.provider.DocumentsContract
+import com.example.music.R
+import com.example.music.core.model.Song
+import com.example.music.core.util.FileNameMetadata
+import com.example.music.core.util.SortKeys
+import com.example.music.core.util.TextRepair
+import com.example.music.metadata.MediaTagReader
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
 
 /**
- * 用户自建文件夹的收录。
+ * 扫描用户添加的 SAF 文件夹，直接生成歌曲列表。
  *
- * 系统媒体库（MediaStore）只收录它自己扫过的目录。用户新建一个文件夹把歌拷进去之后，
- * 那个目录往往不在媒体库里 —— 而 Android 11+ 又拦住了用 File API 直接遍历目录
- * （READ_MEDIA_AUDIO 只允许通过 MediaStore 访问音频，不给列目录），
- * 所以这里走 SAF：用户用系统文件选择器授权一个目录，App 拿到树 URI 后用
- * DocumentsContract 遍历，再把文件路径交给系统媒体扫描器收录。
- *
- * 收录之后，播放、歌词、封面、数据库全部复用现有链路，只有数据来源这一次是特殊的。
+ * 不再依赖系统 MediaStore / 绝对路径：用户用系统文件选择器授权目录后，
+ * App 拿到树 URI 权限，用 DocumentsContract 递归遍历音频文档，
+ * 播放地址就是文档自身的 content:// URI。
+ * 这样内部分区、SD 卡、MuMu 共享卷等 MediaStore 索引不到（或没有可拼的绝对路径）的目录也能扫描和播放。
  */
 @Singleton
 class CustomFolderScanner @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
 
-    /** 用户选中的目录里有多少个可识别的音频文件 */
-    fun countAudioFiles(treeUris: List<String>): Int = listAudioFiles(treeUris).size
-
     /**
-     * 把这些目录下的音频文件全部交给系统媒体扫描器，返回提交的文件数。
-     * 扫描是异步的，收录结果会在稍后由 [MediaStoreObserver] 推出。
+     * 遍历所有已添加的目录并返回歌曲。
+     * @param minDurationMs 短于这个时长的音频会被忽略
+     * @param previous 上一次扫描的歌曲，用于复用排序键，避免重复做拼音转换
      */
-    suspend fun index(treeUris: List<String>): Int = withContext(Dispatchers.IO) {
-        val files = listAudioFiles(treeUris)
-        if (files.isEmpty()) return@withContext 0
-        withTimeoutOrNull(WAIT_MS) {
-            suspendCancellableCoroutine { cont ->
-                val remaining = AtomicInteger(files.size)
-                MediaScannerConnection.scanFile(context, files.toTypedArray(), null) { _, _ ->
-                    if (remaining.decrementAndGet() == 0 && cont.isActive) cont.resume(Unit)
-                }
+    suspend fun scan(
+        treeUris: List<String>,
+        minDurationMs: Long,
+        previous: Map<Long, Song> = emptyMap(),
+    ): List<Song> = withContext(Dispatchers.IO) {
+        if (treeUris.isEmpty()) return@withContext emptyList()
+
+        val unknownArtist = context.getString(R.string.unknown_artist)
+        val unknownAlbum = context.getString(R.string.unknown_album)
+        val rootFolder = context.getString(R.string.root_folder)
+
+        // 同一首歌可能被「根目录 + 子目录」重复覆盖，按文档 URI 去重
+        val result = LinkedHashMap<String, Song>()
+        for (raw in treeUris.distinct()) {
+            val treeUri = runCatching { Uri.parse(raw) }.getOrNull() ?: continue
+            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: continue
+            for (doc in listAudioDocs(treeUri, rootDocId, result.size)) {
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, doc.docId)
+                val uriStr = docUri.toString()
+                if (uriStr in result) continue
+
+                val meta = readMetadata(docUri)
+                if (meta.durationMs in 1 until minDurationMs) continue
+
+                val parsed = FileNameMetadata.parse(doc.fileName)
+                val title = clean(meta.title)
+                    ?: parsed.title.ifBlank { doc.fileName.substringBeforeLast('.').ifBlank { doc.fileName } }
+                val artist = clean(meta.artist) ?: clean(parsed.artist) ?: unknownArtist
+                val album = clean(meta.album) ?: unknownAlbum
+
+                val volume = doc.docId.substringBefore(':', "").ifEmpty { "content" }
+                val relative = doc.docId.substringAfter(':', "").trim('/')
+                val parentRel = relative.substringBeforeLast('/', "")
+                val folderPath = "$volume:$parentRel"
+                val folderName = parentRel.substringAfterLast('/').ifEmpty { rootFolder }
+                val id = stableId(uriStr)
+                val prev = previous[id]
+                val dateAdded = if (doc.lastModified > 0) doc.lastModified / 1000 else System.currentTimeMillis() / 1000
+
+                result[uriStr] = Song(
+                    id = id,
+                    uri = uriStr,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    albumId = -1L,
+                    durationMs = meta.durationMs,
+                    folderPath = folderPath,
+                    folderName = folderName,
+                    fileName = doc.fileName,
+                    mimeType = doc.mime.ifBlank { "audio/*" },
+                    size = doc.size,
+                    dateAdded = dateAdded,
+                    titleSortKey = prev?.takeIf { it.title == title }?.titleSortKey ?: SortKeys.of(title),
+                    artistSortKey = prev?.takeIf { it.artist == artist }?.artistSortKey ?: SortKeys.of(artist),
+                    folderSortKey = prev?.takeIf { it.folderName == folderName }?.folderSortKey ?: SortKeys.of(folderName),
+                )
             }
         }
-        files.size
+        result.values.toList()
     }
 
-    /** 递归找出目录下的音频文件，返回绝对路径（交给 MediaScanner 用） */
-    fun listAudioFiles(treeUris: List<String>): List<String> {
-        val result = ArrayList<String>()
-        for (raw in treeUris) {
-            val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: continue
-            // 快路径：Android 10 及以下、或给了"所有文件访问"权限时能直接列目录
-            val fromFile = runCatching { listViaFileSystem(uri) }.getOrDefault(emptyList())
-            if (fromFile.isNotEmpty()) {
-                result += fromFile
-            } else {
-                // 常规路径：通过 SAF 树 URI 遍历（Android 11+ 只有这条路）
-                result += runCatching { listViaDocuments(uri) }.getOrDefault(emptyList())
-            }
-            if (result.size >= MAX_FILES) break
-        }
-        return result.take(MAX_FILES).distinct()
-    }
+    private data class DocEntry(
+        val docId: String,
+        val fileName: String,
+        val mime: String,
+        val size: Long,
+        val lastModified: Long,
+    )
 
-    /** 树 URI 对应的绝对路径（走这个分支需要能列目录的权限） */
-    private fun listViaFileSystem(treeUri: Uri): List<String> {
-        val absolute = treeUriToAbsolutePath(treeUri) ?: return emptyList()
-        val dir = File(absolute)
-        if (!dir.isDirectory) return emptyList()
-        val files = ArrayList<String>()
-        dir.walkTopDown()
-            .onEnter { it.name != "Android" }
-            .filter { it.isFile && it.extension.lowercase() in AUDIO_EXTENSIONS }
-            .take(MAX_FILES)
-            .forEach { files += it.absolutePath }
-        return files
-    }
+    private data class Meta(
+        val title: String? = null,
+        val artist: String? = null,
+        val album: String? = null,
+        val durationMs: Long = 0L,
+    )
 
-    /** 用 DocumentsContract 遍历 SAF 选中的目录 */
-    private fun listViaDocuments(treeUri: Uri): List<String> {
-        val result = ArrayList<String>()
-        val pending = ArrayDeque<Uri>()
-        pending.add(treeUri)
+    /** 递归列出树 URI 下的音频文档 */
+    private fun listAudioDocs(treeUri: Uri, rootDocId: String, alreadyFound: Int): List<DocEntry> {
+        val result = ArrayList<DocEntry>()
+        val pending = ArrayDeque<String>()
+        pending.add(rootDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
-        while (pending.isNotEmpty() && result.size < MAX_FILES) {
-            val dirUri = pending.removeFirst()
-            val dirDocId = runCatching { DocumentsContract.getDocumentId(dirUri) }.getOrNull() ?: continue
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(dirUri, dirDocId)
-            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                while (cursor.moveToNext() && result.size < MAX_FILES) {
-                    val docId = cursor.getString(0) ?: continue
-                    val name = cursor.getString(1).orEmpty()
-                    val mime = cursor.getString(2).orEmpty()
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        pending.add(DocumentsContract.buildDocumentUriUsingTree(dirUri, docId))
-                    } else if (name.substringAfterLast('.', "").lowercase() in AUDIO_EXTENSIONS) {
-                        documentIdToAbsolutePath(docId)?.let { result += it }
+        while (pending.isNotEmpty() && alreadyFound + result.size < MAX_FILES) {
+            val dirDocId = pending.removeFirst()
+            val childrenUri = runCatching {
+                DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirDocId)
+            }.getOrNull() ?: continue
+            runCatching {
+                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
+                    while (c.moveToNext() && alreadyFound + result.size < MAX_FILES) {
+                        val docId = c.getString(0) ?: continue
+                        val name = c.getString(1).orEmpty()
+                        val mime = c.getString(2).orEmpty()
+                        val size = if (c.isNull(3)) 0L else c.getLong(3)
+                        val modified = if (c.isNull(4)) 0L else c.getLong(4)
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (pending.size < MAX_DIRS) pending.add(docId)
+                        } else if (isAudio(name, mime)) {
+                            result += DocEntry(docId, name, mime, size, modified)
+                        }
                     }
                 }
             }
@@ -115,36 +149,69 @@ class CustomFolderScanner @Inject constructor(
         return result
     }
 
-    /** content://...tree/primary%3AMyMusic → /storage/emulated/0/MyMusic */
-    fun treeUriToAbsolutePath(treeUri: Uri): String? {
-        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
-        return documentIdToAbsolutePath(docId)
+    private fun isAudio(name: String, mime: String): Boolean {
+        if (mime.startsWith("audio/")) return true
+        return name.substringAfterLast('.', "").lowercase() in AUDIO_EXTENSIONS
     }
 
-    /** primary:MyMusic/foo.flac → /storage/emulated/0/MyMusic/foo.flac */
-    private fun documentIdToAbsolutePath(docId: String): String? {
-        val parts = docId.split(':', limit = 2)
-        val volume = parts.firstOrNull().orEmpty()
-        if (volume.isEmpty()) return null
-        val relative = parts.getOrNull(1).orEmpty()
-        @Suppress("DEPRECATION")
-        val base = when (volume) {
-            "primary" -> Environment.getExternalStorageDirectory()
-            else -> File("/storage/$volume")
+    private fun readMetadata(uri: Uri): Meta {
+        var title: String? = null
+        var artist: String? = null
+        var album: String? = null
+        var duration = 0L
+        val mmr = MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(context, uri)
+            title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+            artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            duration = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            // 读不出来就靠后面的标签读取 / 文件名猜
+        } finally {
+            runCatching { mmr.release() }
         }
-        return File(base, relative).absolutePath
+        if (title.isNullOrBlank() || artist.isNullOrBlank() || album.isNullOrBlank()) {
+            runCatching { MediaTagReader.read(context, uri) }.getOrNull()?.let { tags ->
+                if (title.isNullOrBlank()) title = tags.title
+                if (artist.isNullOrBlank()) artist = tags.artist
+                if (album.isNullOrBlank()) album = tags.album
+            }
+        }
+        return Meta(title, artist, album, duration)
     }
 
-    private companion object {
+    private fun clean(raw: String?): String? =
+        TextRepair.repair(raw)?.takeUnless { it == "未知" || it.equals("unknown", ignoreCase = true) }
+
+    /** 文档 URI → 稳定的歌曲 ID（FNV-1a 64 位，取正数） */
+    private fun stableId(key: String): Long {
+        var hash = 0xcbf29ce484222325uL
+        for (b in key.toByteArray(Charsets.UTF_8)) {
+            hash = (hash xor b.toUByte().toULong()) * 0x100000001b3uL
+        }
+        val positive = (hash and 0x7fffffffffffffffuL).toLong()
+        return if (positive == 0L) 1L else positive
+    }
+
+    companion object {
         val AUDIO_EXTENSIONS = setOf(
             "mp3", "flac", "m4a", "aac", "wav", "wave", "ogg", "oga", "opus",
             "wma", "ape", "aiff", "aif", "alac", "mka", "dsf", "dff",
         )
-
-        /** 一次最多提交多少个文件：太多会让系统扫描器排队很久 */
-        const val MAX_FILES = 3000
-
-        /** 等系统扫描回调的上限；超时也继续往下走，剩下的靠 MediaStoreObserver 增量刷新 */
-        const val WAIT_MS = 30_000L
+        const val MAX_FILES = 5000
+        private const val MAX_DIRS = 2000
     }
+}
+
+/**
+ * 保存系统文件选择器授予的目录权限（重启后仍然有效）。
+ * 优先申请读写（删除歌曲需要写权限）；提供方只给只读时退回只读。
+ */
+fun persistTreePermission(context: Context, uri: Uri) {
+    val resolver = context.contentResolver
+    val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    val readOnly = Intent.FLAG_GRANT_READ_URI_PERMISSION
+    runCatching { resolver.takePersistableUriPermission(uri, readWrite) }
+        .onFailure { runCatching { resolver.takePersistableUriPermission(uri, readOnly) } }
 }

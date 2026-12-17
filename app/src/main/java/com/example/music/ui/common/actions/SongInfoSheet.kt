@@ -34,7 +34,7 @@ internal fun SongInfoSheet(song: Song, onDismiss: () -> Unit) {
         R.string.info_size to Formatter.formatFileSize(context, song.size),
         R.string.info_date_added to DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
             .format(Date(song.dateAdded * 1000)),
-        R.string.info_location to "${song.folderPath}/${song.fileName}",
+        R.string.info_location to "${displayFolder(song.folderPath)}/${song.fileName}",
     )
     ActionSheet(onDismiss = onDismiss, header = { SongSheetHeader(song) }) {
         Column(Modifier.padding(top = 4.dp)) {
@@ -58,6 +58,12 @@ private fun InfoRow(label: String, value: String, showDivider: Boolean) {
         Text(label, style = AppTheme.typography.body, color = colors.secondaryLabel, modifier = Modifier.width(88.dp))
         Text(value, style = AppTheme.typography.body, color = colors.label, modifier = Modifier.weight(1f))
     }
+}
+
+/** SAF 文档的 folderPath 形如 "41217664-...:123/sub"：只显示卷内相对路径 */
+private fun displayFolder(path: String): String {
+    if (!path.startsWith("/") && ':' in path) return path.substringAfter(':').trimStart('/').ifEmpty { path }
+    return path
 }
 
 /** audio/mpeg → MP3 等；识别不了就用文件扩展名 */

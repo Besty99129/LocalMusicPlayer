@@ -94,6 +94,11 @@ private fun FolderIcon() {
 
 /** /storage/emulated/0/Music/周杰伦 → 内部存储/Music/周杰伦 */
 private fun displayPath(path: String, internalStorageLabel: String): String {
+    // SAF 文档的 folderPath 形如 "41217664-...:123/sub"：只显示卷内相对路径
+    if (!path.startsWith("/") && ':' in path) {
+        val relative = path.substringAfter(':').trimStart('/')
+        return relative.ifEmpty { path }
+    }
     @Suppress("DEPRECATION")
     val root = Environment.getExternalStorageDirectory().absolutePath
     return if (path.startsWith(root)) internalStorageLabel + path.removePrefix(root) else path

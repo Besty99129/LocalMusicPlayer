@@ -25,8 +25,12 @@ data class Song(
     val artistSortKey: String,
     val folderSortKey: String,
 ) {
-    val artwork: Artwork get() = Artwork(songId = id, albumId = albumId)
+    val artwork: Artwork get() = Artwork(songId = id, albumId = albumId, songUri = uri)
 }
 
-/** 封面的定位信息：优先读取歌曲内嵌封面，其次读取专辑封面。 */
-data class Artwork(val songId: Long, val albumId: Long)
+/**
+ * 封面的定位信息：优先读取歌曲内嵌封面，其次读取专辑封面。
+ * [songUri] 是歌曲自身的播放/读取地址（SAF 文档 URI 或 MediaStore URI），
+ * 有它时直接读文件里的内嵌封面，不再依赖系统媒体库的 ID。
+ */
+data class Artwork(val songId: Long, val albumId: Long, val songUri: String? = null)

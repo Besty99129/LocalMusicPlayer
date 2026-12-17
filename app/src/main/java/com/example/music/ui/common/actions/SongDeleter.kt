@@ -104,13 +104,25 @@ internal class DeleteFlow(private val context: Context) {
     private val done = mutableListOf<Song>()
 
     fun start(songs: List<Song>) {
-        remaining = songs
+        remaining = emptyList()
         done.clear()
+
+        // SAF 文档（用户添加的文件夹）不走 MediaStore 的确认框，有目录写权限就直接删
+        val safSongs = songs.filter { SongFileDeleter.isDocumentUri(it.uri) }
+        safSongs.forEach { song ->
+            runCatching { if (SongFileDeleter.deleteDirectly(context, song)) done += song }
+        }
+        val mediaSongs = songs.filterNot { SongFileDeleter.isDocumentUri(it.uri) }
+        if (mediaSongs.isEmpty()) {
+            finish(done.toList())
+            return
+        }
+        remaining = mediaSongs
         when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> runCatching {
-                val sender = SongFileDeleter.createDeleteRequest(context, songs)
+                val sender = SongFileDeleter.createDeleteRequest(context, mediaSongs)
                 intentLauncher.launch(IntentSenderRequest.Builder(sender).build())
-            }.onFailure { reset() }
+            }.onFailure { finish(done.toList()) }
 
             Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !hasWritePermission() ->
                 permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -121,7 +133,7 @@ internal class DeleteFlow(private val context: Context) {
 
     fun onIntentResult(ok: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (ok) finish(remaining) else reset()
+            if (ok) finish(done.toList() + remaining) else finish(done.toList())
         } else {
             // Android 10：用户授权了一个文件，继续删剩下的
             if (ok) continueLegacy() else finish(done.toList())

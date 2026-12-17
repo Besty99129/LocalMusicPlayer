@@ -51,5 +51,5 @@ class ArtworkFetcher(
 /** 内存缓存的 key */
 class ArtworkKeyer : Keyer<Artwork> {
     override fun key(data: Artwork, options: Options): String =
-        "artwork:${data.songId}:${data.albumId}:${options.size}"
+        "artwork:${data.songId}:${data.albumId}:${data.songUri?.hashCode() ?: 0}:${options.size}"
 }

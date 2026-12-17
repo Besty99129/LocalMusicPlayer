@@ -10,12 +10,7 @@ import com.example.music.library.db.SongEntity
 import com.example.music.library.db.toEntity
 import com.example.music.library.db.toModel
 import com.example.music.scanner.CustomFolderScanner
-import com.example.music.scanner.MediaStoreObserver
-import com.example.music.scanner.MediaStoreScanner
-import com.example.music.scanner.ScanFilter
-import com.example.music.scanner.SystemMediaScanner
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,7 +24,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -41,15 +35,15 @@ data class ScanStatus(
 
 /**
  * 媒体库的唯一入口：UI 只从这里读歌曲、艺人、文件夹。
- * 数据来自 Room 缓存，扫描结果同步进 Room 后，各个 Flow 会自动推送更新。
+ *
+ * 数据来源只有一个：用户在设置/引导页里添加的 SAF 文件夹（[SettingsRepository.scanFolders]）。
+ * 没有添加文件夹时媒体库为空，不会去扫描 Download、Music 或整个系统媒体库。
+ * 扫描结果同步进 Room 后，各个 Flow 会自动推送更新。
  */
 @Singleton
 class LibraryRepository @Inject constructor(
     private val dao: SongDao,
-    private val scanner: MediaStoreScanner,
-    private val observer: MediaStoreObserver,
-    private val systemScanner: SystemMediaScanner,
-    private val customFolderScanner: CustomFolderScanner,
+    private val folderScanner: CustomFolderScanner,
     private val settings: SettingsRepository,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
@@ -86,68 +80,44 @@ class LibraryRepository @Inject constructor(
     }
 
     /**
-     * 获得存储权限后调用一次：先扫描一遍，之后在媒体库变化、
-     * 或"最短时长"设置变化时自动刷新。重复调用无副作用。
+     * 启动时调用一次：先扫描已添加的文件夹，之后在扫描文件夹列表、
+     * 或「最短时长」设置变化时自动重新扫描。重复调用无副作用。
      */
     fun start() {
         if (watchJob != null) return
         watchJob = scope.launch {
-            // 用户自建的文件夹先喂给系统媒体库，否则 MediaStore 里根本没有这些歌
-            indexCustomFolders()
             refresh()
             merge(
-                observer.changes(),
+                settings.scanFolders.drop(1).map { },
                 settings.minDurationSec.drop(1).map { },
             ).collect { refresh() }
         }
     }
 
-    /**
-     * 把用户指定的文件夹里的音频文件交给系统媒体扫描器。
-     * 收录是异步的，收录完成后 MediaStoreObserver 会触发 [refresh]。
-     */
-    suspend fun indexCustomFolders(): Int {
-        val folders = settings.scanFolders.first()
-        if (folders.isEmpty()) return 0
-        _scanStatus.update { it.copy(isScanning = true) }
-        val count = runCatching { customFolderScanner.index(folders) }.getOrDefault(0)
-        _scanStatus.update { it.copy(isScanning = false) }
-        return count
-    }
-
-    /** 计算用户指定文件夹里有多少个音频文件（不写入媒体库，仅用于设置页提示） */
-    suspend fun countInScanFolders(): Int = withContext(Dispatchers.IO) {
-        val folders = settings.scanFolders.first()
-        if (folders.isEmpty()) 0 else customFolderScanner.countAudioFiles(folders)
-    }
-
-    /** 让系统重新索引存储，再刷新媒体库。 */
-    suspend fun rescan() {
-        _scanStatus.update { it.copy(isScanning = true) }
-        val customFolders = settings.scanFolders.first()
-        if (customFolders.isNotEmpty()) {
-            runCatching { customFolderScanner.index(customFolders) }
-        }
-        systemScanner.requestScan(customFolders + dao.getFolderPaths())
-        refresh()
-    }
+    /** 重新扫描用户添加的文件夹并刷新媒体库。 */
+    suspend fun rescan() = refresh()
 
     suspend fun refresh() = refreshMutex.withLock {
         _scanStatus.update { it.copy(isScanning = true) }
         try {
+            val folders = settings.scanFolders.first()
             val minSec = settings.minDurationSec.first()
             val existing = dao.getAll().associateBy { it.id }
             val previous = existing.mapValues { it.value.toModel() }
 
-            val scanned = scanner.scan(ScanFilter(minDurationMs = minSec * 1000L), previous)
-                .map { it.toEntity() }
+            val scanned = if (folders.isEmpty()) {
+                emptyList()
+            } else {
+                // 只扫「用户添加的文件夹」，不读系统媒体库里其它目录（Download / Music 等）
+                folderScanner.scan(folders, minSec * 1000L, previous).map { it.toEntity() }
+            }
 
             val toUpsert = scanned.filter { existing[it.id] != it }
             val scannedIds = scanned.mapTo(HashSet()) { it.id }
             val toDelete = existing.keys.filter { it !in scannedIds }
             if (toUpsert.isNotEmpty() || toDelete.isNotEmpty()) dao.sync(toUpsert, toDelete)
         } catch (_: SecurityException) {
-            // 权限被收回：保留缓存，等用户重新授权
+            // 文件夹授权失效/被收回：保留缓存，等用户在引导页或设置里重新添加
         } finally {
             _scanStatus.update { ScanStatus(isScanning = false, hasScanned = true) }
         }

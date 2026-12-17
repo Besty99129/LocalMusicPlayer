@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.example.music.core.model.Song
 import com.example.music.metadata.MediaTagReader
@@ -50,7 +51,7 @@ class LyricsRepository @Inject constructor(
     private fun readLyrics(song: Song): Lyrics? {
         val baseName = song.fileName.substringBeforeLast('.').ifBlank { song.fileName }
 
-        val sidecar = readSidecarText(song, baseName)
+        val sidecar = readSidecarText(song, baseName) ?: readSidecarFromSaf(song, baseName)
         if (sidecar != null) LrcParser.parse(sidecar)?.let { return it }
 
         val embedded = runCatching {
@@ -58,6 +59,36 @@ class LyricsRepository @Inject constructor(
         }.getOrNull()
         return embedded?.let(LrcParser::parse)
     }
+
+    /**
+     * 用户添加的文件夹里的歌曲是 SAF 文档 URI，File() 访问不到。
+     * 同一个父目录里找同名的 .lrc（大小写不敏感），通过 DocumentsContract 读出来。
+     */
+    private fun readSidecarFromSaf(song: Song, baseName: String): String? = runCatching {
+        val uri = Uri.parse(song.uri)
+        if (!song.uri.contains("/tree/") && !song.uri.contains("/document/")) return@runCatching null
+        val docId = DocumentsContract.getDocumentId(uri)
+        val parentDocId = docId.substringBeforeLast('/', "")
+        if (parentDocId.isEmpty()) return@runCatching null
+        val treeDocId = DocumentsContract.getTreeDocumentId(uri)
+        val treeUri = DocumentsContract.buildTreeDocumentUri(uri.authority, treeDocId)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        )
+        val wanted = "$baseName.lrc".lowercase()
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(1) ?: continue
+                if (name.lowercase() != wanted) continue
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(0))
+                val bytes = context.contentResolver.openInputStream(docUri)?.use { it.readBytes() } ?: continue
+                return@runCatching decodeText(bytes)
+            }
+        }
+        null
+    }.getOrNull()
 
     private fun readSidecarText(song: Song, baseName: String): String? {
         for (name in listOf("$baseName.lrc", "$baseName.LRC", "$baseName.Lrc")) {

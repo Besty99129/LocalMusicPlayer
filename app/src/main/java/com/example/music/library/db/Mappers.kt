@@ -48,7 +48,7 @@ fun ArtistRow.toModel() = Artist(
     name = name,
     songCount = songCount,
     sortKey = sortKey,
-    artwork = Artwork(songId = coverSongId, albumId = coverAlbumId),
+    artwork = Artwork(songId = coverSongId, albumId = -1L, songUri = coverSongUri),
 )
 
 fun FolderRow.toModel() = Folder(
@@ -62,6 +62,12 @@ fun PlaylistRow.toModel() = Playlist(
     id = id,
     name = name,
     songCount = songCount,
-    artwork = if (coverSongId != null && coverAlbumId != null) Artwork(coverSongId, coverAlbumId) else null,
+    artwork = if (coverSongId != null && coverAlbumId != null) {
+        Artwork(coverSongId, coverAlbumId, coverSongUri)
+    } else if (coverSongId != null) {
+        Artwork(coverSongId, -1L, coverSongUri)
+    } else {
+        null
+    },
     createdAt = createdAt,
 )

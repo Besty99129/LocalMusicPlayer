@@ -99,7 +99,9 @@ abstract class PlaylistDao {
               (SELECT s.id FROM playlist_songs ps JOIN songs s ON s.id = ps.songId
                  WHERE ps.playlistId = p.id ORDER BY ps.position LIMIT 1) AS coverSongId,
               (SELECT s.albumId FROM playlist_songs ps JOIN songs s ON s.id = ps.songId
-                 WHERE ps.playlistId = p.id ORDER BY ps.position LIMIT 1) AS coverAlbumId
+                 WHERE ps.playlistId = p.id ORDER BY ps.position LIMIT 1) AS coverAlbumId,
+              (SELECT s.uri FROM playlist_songs ps JOIN songs s ON s.id = ps.songId
+                 WHERE ps.playlistId = p.id ORDER BY ps.position LIMIT 1) AS coverSongUri
             FROM playlists p
         """
     }

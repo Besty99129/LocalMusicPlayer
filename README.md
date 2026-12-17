@@ -3,7 +3,7 @@
 Android 本地音乐播放器。视觉上保留毛玻璃、大标题的简洁风格，但**动效和交互已统一为 Android / Material 3**：水波纹、Material 进度条、系统返回手势；不再使用 iOS 的按压缩放、下拉手柄、整页视差和"呼吸封面"。
 
 已实现：
-- 扫描手机上的本地音乐（基于系统媒体库，自动跟随新增和删除；可忽略 15/30/60/90 秒以下的短音频）
+- 只扫描用户手动添加的音乐文件夹（首次启动引导选择，支持 SAF 目录含子文件夹；不再默认读取系统媒体库的 Download / Music；可忽略 15/30/60/90 秒以下的短音频）
 - 资料库首页：歌单 / 歌曲 / 艺人 / 文件夹 四个分类 + 横向滑动的"最近添加"
 - 自建歌单：新建、重命名、删除；批量挑选歌曲加入；拖动调整顺序
 - 长按歌曲：下一首播放、添加到歌单、歌曲信息、多选、删除（歌单里是"从歌单移除"，其他地方是"从手机删除"）
@@ -217,7 +217,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 assembleRelease
 | 歌词解析 | `lyrics/Lyrics.kt`（测试：`app/src/test/.../LrcParserTest.kt`） |
 | FLAC / MP3 标签 | `metadata/MediaTagReader.kt`（测试：`app/src/test/.../MediaTagReaderTest.kt`） |
 | 文件名拆歌手 / 歌名 | `core/util/FileNameMetadata.kt`（测试：`app/src/test/.../FileNameMetadataTest.kt`） |
-| 扫描过滤规则 | `scanner/MediaStoreScanner.kt` |
+| 扫描过滤规则 | `scanner/CustomFolderScanner.kt`（SAF 直接扫描已添加的文件夹） |
 | 播放行为（出错跳过、后台策略） | `playback/PlaybackService.kt` |
 
 ## 运行单元测试

@@ -1,71 +1,71 @@
 package com.example.music.ui
 
-import android.app.Activity
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.example.music.core.prefs.SettingsRepository
 import com.example.music.library.LibraryRepository
+import com.example.music.scanner.persistTreePermission
 import com.example.music.ui.navigation.AppScaffold
-import com.example.music.ui.permission.AudioPermission
-import com.example.music.ui.permission.PermissionScreen
-import com.example.music.ui.permission.hasAudioPermission
+import com.example.music.ui.onboarding.ScanFolderOnboardingScreen
+import com.example.music.ui.theme.AppTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
     private val library: LibraryRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
-    /** 有权限后开始扫描并监听媒体库变化 */
-    fun onPermissionGranted() = library.start()
+    /** null = 设置还没读出来；emptyList = 还没添加音乐文件夹（显示引导页） */
+    val scanFolders: StateFlow<List<String>?> = settings.scanFolders
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun start() = library.start()
+
+    fun addScanFolder(uri: String) {
+        viewModelScope.launch { settings.addScanFolder(uri) }
+    }
 }
 
-/** 根界面：没有权限时显示引导页，有权限后进入主界面。 */
+/**
+ * 根界面：
+ * - 还没添加音乐文件夹 → 引导页，让用户用系统文件选择器手动选一个（含子文件夹都会被扫描）
+ * - 已添加 → 主界面；媒体库只包含这些文件夹里的歌曲，不读取 Download / Music 等其它目录
+ */
 @Composable
 fun AppRoot(viewModel: MainViewModel = hiltViewModel()) {
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(hasAudioPermission(context)) }
-    var permanentlyDenied by rememberSaveable { mutableStateOf(false) }
+    val folders by viewModel.scanFolders.collectAsStateWithLifecycle()
+    val colors = AppTheme.colors
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        granted = ok
-        // 拒绝后系统不再弹窗（shouldShowRationale 为 false），只能去系统设置里开启
-        permanentlyDenied = !ok && (context as? Activity)?.shouldShowRequestPermissionRationale(AudioPermission) == false
+    LaunchedEffect(Unit) { viewModel.start() }
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            persistTreePermission(context, uri)
+            viewModel.addScanFolder(uri.toString())
+        }
     }
 
-    // 用户可能在系统设置里开启或关闭了权限
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        granted = hasAudioPermission(context)
-    }
-    LaunchedEffect(granted) {
-        if (granted) viewModel.onPermissionGranted()
-    }
-
-    if (granted) {
-        AppScaffold()
-    } else {
-        PermissionScreen(
-            permanentlyDenied = permanentlyDenied,
-            onRequest = { launcher.launch(AudioPermission) },
-            onOpenSettings = {
-                context.startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                )
-            },
-        )
+    when {
+        folders == null -> Box(Modifier.fillMaxSize().background(colors.background))
+        folders.isNullOrEmpty() -> ScanFolderOnboardingScreen(onPickFolder = { folderPicker.launch(null) })
+        else -> AppScaffold()
     }
 }

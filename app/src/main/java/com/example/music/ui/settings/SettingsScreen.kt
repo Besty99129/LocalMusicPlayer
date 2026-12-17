@@ -49,6 +49,7 @@ import com.example.music.R
 import com.example.music.core.prefs.AccentColor
 import com.example.music.core.prefs.SettingsRepository
 import com.example.music.core.prefs.ThemeMode
+import com.example.music.scanner.persistTreePermission
 import com.example.music.ui.components.GroupedSection
 import com.example.music.ui.components.Chevron
 import com.example.music.ui.components.NavIconButton
@@ -77,15 +78,12 @@ fun SettingsScreen(
     val appearance by viewModel.appearance.collectAsStateWithLifecycle()
     val updateCheck by updateViewModel.checkState.collectAsStateWithLifecycle()
     val scanFolders by viewModel.scanFolders.collectAsStateWithLifecycle()
-    val indexedCount by viewModel.indexedCount.collectAsStateWithLifecycle()
 
-    // 选择要额外扫描的文件夹：系统媒体库不管的目录，由 App 自己遍历后交给系统收录。
-    // 存的是 SAF 树 URI —— Android 11+ 下拿不到目录的 File 列举权限，只能靠这个授权遍历。
+    // 选择要扫描的文件夹：只扫描这里列出的目录（含子文件夹）。
+    // 存的是 SAF 树 URI —— App 直接通过它遍历、读取标签和播放，不再经过系统媒体库。
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        persistTreePermission(context, uri)
         viewModel.addScanFolder(uri.toString())
     }
 
@@ -190,13 +188,6 @@ fun SettingsScreen(
                                 onClick = { viewModel.removeScanFolder(entry) },
                             )
                         },
-                    )
-                }
-                indexedCount?.let { count ->
-                    ListRow(
-                        title = stringResource(R.string.settings_indexed_result, count),
-                        onClick = null,
-                        showDivider = true,
                     )
                 }
                 ListRow(

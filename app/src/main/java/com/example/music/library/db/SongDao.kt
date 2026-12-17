@@ -25,12 +25,16 @@ abstract class SongDao {
     @Query("SELECT * FROM songs WHERE folderPath = :path ORDER BY titleSortKey")
     abstract fun observeByFolder(path: String): Flow<List<SongEntity>>
 
-    // 同一艺人的 artistSortKey 相同；albumId 取自 id 最小的那一行（SQLite 的 MIN 聚合特性）
+    // 同一艺人的 artistSortKey 相同；封面取 id 最小的那一行的歌曲地址
     @Query(
         """
-        SELECT artist AS name, COUNT(*) AS songCount, artistSortKey AS sortKey,
-               MIN(id) AS coverSongId, albumId AS coverAlbumId
-        FROM songs GROUP BY artist ORDER BY sortKey
+        SELECT g.artist AS name, g.songCount AS songCount, g.sortKey AS sortKey,
+               g.coverSongId AS coverSongId,
+               (SELECT uri FROM songs WHERE id = g.coverSongId) AS coverSongUri
+        FROM (
+            SELECT artist AS artist, COUNT(*) AS songCount, artistSortKey AS sortKey, MIN(id) AS coverSongId
+            FROM songs GROUP BY artist
+        ) g ORDER BY g.sortKey
         """,
     )
     abstract fun observeArtists(): Flow<List<ArtistRow>>

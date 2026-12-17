@@ -38,7 +38,8 @@ data class ArtistRow(
     val songCount: Int,
     val sortKey: String,
     val coverSongId: Long,
-    val coverAlbumId: Long,
+    /** 封面歌曲的读取地址（SAF 文档 URI 等），用来直接读内嵌封面 */
+    val coverSongUri: String?,
 )
 
 /** 文件夹聚合查询结果 */

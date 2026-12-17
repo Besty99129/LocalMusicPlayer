@@ -10,9 +10,7 @@ import com.example.music.library.LibraryRepository
 import com.example.music.library.ScanStatus
 import com.example.music.ui.common.WhileUiSubscribed
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -34,13 +32,9 @@ class SettingsViewModel @Inject constructor(
     val appearance: StateFlow<Appearance> = settings.appearance
         .stateIn(viewModelScope, WhileUiSubscribed, Appearance())
 
-    /** 用户额外指定要扫描的文件夹 */
+    /** 用户添加的扫描文件夹（SAF 树 URI） */
     val scanFolders: StateFlow<List<String>> = settings.scanFolders
         .stateIn(viewModelScope, WhileUiSubscribed, emptyList())
-
-    /** 上一次"收录指定文件夹"的结果：提交给系统扫描器的文件数；null 表示还没扫过 */
-    private val _indexedCount = MutableStateFlow<Int?>(null)
-    val indexedCount: StateFlow<Int?> = _indexedCount.asStateFlow()
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { settings.setThemeMode(mode) }
@@ -59,20 +53,13 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settings.setMinDurationSec(seconds) }
     }
 
-    /** 添加一个要扫描的文件夹，并立刻收录一次 */
+    /** 添加一个要扫描的文件夹；LibraryRepository 会监听列表变化自动重扫 */
     fun addScanFolder(path: String) {
-        viewModelScope.launch {
-            settings.addScanFolder(path)
-            val count = library.indexCustomFolders()
-            _indexedCount.value = count
-            library.refresh()
-        }
+        viewModelScope.launch { settings.addScanFolder(path) }
     }
 
+    /** 移除后 LibraryRepository 会监听列表变化自动重扫（不在列表里的歌曲会被清掉） */
     fun removeScanFolder(path: String) {
-        viewModelScope.launch {
-            settings.removeScanFolder(path)
-            library.rescan()
-        }
+        viewModelScope.launch { settings.removeScanFolder(path) }
     }
 }
