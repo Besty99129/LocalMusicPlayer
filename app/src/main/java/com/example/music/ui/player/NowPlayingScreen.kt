@@ -1085,6 +1085,19 @@ private fun BoxScope.EdgeFade(alignTop: Boolean) {
 }
 
 /**
+ * 播放页背景主色的色相（0..360）。
+ *
+ * SAF 扫描出来的歌曲 id 是 62 位哈希。直接写 `song.id * 37 % 360`，
+ * 乘 37 会 Long 溢出成负数，而 Compose 的 `Color.hsv` 要求色相在 0..360，
+ * 负色相会抛 IllegalArgumentException —— 点迷你播放条打开全屏播放页时闪退。
+ * 先对 id 取模再乘，结果保证落在 [0, 360)。
+ */
+internal fun artworkHue(songId: Long): Float {
+    val base = ((songId % 360L) + 360L) % 360L
+    return ((base * 37L) % 360L).toFloat()
+}
+
+/**
  * 背景：当前封面放大后重度模糊，再按主题压暗或提亮。
  * 深色模式压暗成黑底，浅色模式提亮成米白底 —— 播放页的背景会跟着主题走，不再是永远的深色。
  */
@@ -1095,7 +1108,7 @@ private fun BlurredArtworkBackground(song: Song) {
     val dark = colors.isDark
     val base = remember(song.id, dark) {
         Color.hsv(
-            ((song.id * 37) % 360).toFloat(),
+            artworkHue(song.id),
             if (dark) 0.32f else 0.16f,
             if (dark) 0.2f else 0.95f,
         )
