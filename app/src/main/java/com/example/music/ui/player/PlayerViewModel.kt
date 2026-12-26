@@ -2,17 +2,22 @@ package com.example.music.ui.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.music.core.prefs.SettingsRepository
 import com.example.music.core.model.PlayMode
 import com.example.music.core.model.PlaybackState
+import com.example.music.lyrics.LYRIC_OFFSET_DEFAULT_MS
+import com.example.music.lyrics.LYRIC_OFFSET_STEP_MS
 import com.example.music.lyrics.LyricsRepository
 import com.example.music.playback.PlayerController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -21,12 +26,17 @@ import javax.inject.Inject
 class PlayerViewModel @Inject constructor(
     private val player: PlayerController,
     private val lyricsRepository: LyricsRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     val state: StateFlow<PlaybackState> = player.state
 
     private val _lyrics = MutableStateFlow<LyricsUiState>(LyricsUiState.None)
     val lyrics: StateFlow<LyricsUiState> = _lyrics.asStateFlow()
+
+    /** 全局歌词偏移：来自 DataStore，切歌不重置，重启 App 后自动恢复。 */
+    val lyricOffsetMs: StateFlow<Int> = settings.lyricOffsetMs
+        .stateIn(viewModelScope, SharingStarted.Eagerly, LYRIC_OFFSET_DEFAULT_MS)
 
     init {
         viewModelScope.launch {
@@ -64,4 +74,19 @@ class PlayerViewModel @Inject constructor(
     fun toggleShuffle() = player.toggleShuffle()
     fun setPlayMode(mode: PlayMode) = player.setPlayMode(mode)
     fun playAt(index: Int) = player.playAt(index)
+
+    /** 歌词快进 0.5s：歌词相对播放进度提前出现。 */
+    fun speedUpLyrics() {
+        viewModelScope.launch { settings.adjustLyricOffsetMs(LYRIC_OFFSET_STEP_MS) }
+    }
+
+    /** 歌词减慢 0.5s：歌词相对播放进度延后出现。 */
+    fun slowDownLyrics() {
+        viewModelScope.launch { settings.adjustLyricOffsetMs(-LYRIC_OFFSET_STEP_MS) }
+    }
+
+    /** 清除手动累计偏移，回到新的归零基准（默认整体提前 0.5s）。 */
+    fun resetLyricOffset() {
+        viewModelScope.launch { settings.setLyricOffsetMs(LYRIC_OFFSET_DEFAULT_MS) }
+    }
 }

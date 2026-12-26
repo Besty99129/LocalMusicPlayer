@@ -39,6 +39,10 @@ Android 本地音乐播放器。视觉上保留毛玻璃、大标题的简洁风
 - `[offset:+/-毫秒]`
 - 没有时间轴的纯文本歌词
 - 当前行白色加粗并自动滚动到中间；点击任意一句可以跳到对应位置
+- 歌词默认整体提前 0.5 秒；歌词页底部进度卡里有「减慢 0.5s」和「快进 0.5s」，每点一次在新基准上偏移 0.5 秒（绝对范围 ±5 秒）
+  - 「快进」让歌词提前出现（下一句更早高亮），「减慢」让歌词延后出现
+  - 卡片中间默认显示「默认已提前 0.5s」；改动后显示「已提前 1.0s / 歌词同步 / 已延后 0.5s」等，点中间归零会回到默认提前 0.5 秒
+  - 偏移量保存在 DataStore，切歌、退出重进 App 后都保持
 - 手动往上翻歌词时会暂停跟随，松手后停留 4 秒再平滑滑回当前行，期间右下角有「回到当前」可以立即回去
 - 离当前行越远的歌词越淡，滚动用缓动曲线，不会有硬跳的感觉
 - 没有歌词时显示"暂无歌词"，并把 LRC 放到歌曲文件夹后可以点"重新加载"
@@ -214,7 +218,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 assembleRelease
 | 搜索匹配规则（拼音、排序） | `library/search/LocalSearch.kt`（测试：`app/src/test/.../LocalSearchTest.kt`） |
 | 搜索页面 | `ui/search/` |
 | 播放页 / 歌词页 | `ui/player/NowPlayingScreen.kt` |
-| 歌词解析 | `lyrics/Lyrics.kt`（测试：`app/src/test/.../LrcParserTest.kt`） |
+| 歌词解析 / 偏移换算 | `lyrics/Lyrics.kt`（测试：`LrcParserTest.kt`、`LyricOffsetTest.kt`） |
 | FLAC / MP3 标签 | `metadata/MediaTagReader.kt`（测试：`app/src/test/.../MediaTagReaderTest.kt`） |
 | 文件名拆歌手 / 歌名 | `core/util/FileNameMetadata.kt`（测试：`app/src/test/.../FileNameMetadataTest.kt`） |
 | 扫描过滤规则 | `scanner/CustomFolderScanner.kt`（SAF 直接扫描已添加的文件夹） |
@@ -226,4 +230,4 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1 assembleRelease
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 testDebugUnitTest
 ```
 
-目前共 23 个单元测试：搜索 7 个、歌词解析 5 个、文件名解析 5 个、版本号比较 4 个、FLAC / ID3 标签读取 2 个。
+目前共 32 个单元测试：搜索 7 个、歌词解析 5 个、歌词偏移 6 个、文件名解析 5 个、版本号比较 4 个、FLAC / ID3 标签读取 2 个、封面色相 3 个。

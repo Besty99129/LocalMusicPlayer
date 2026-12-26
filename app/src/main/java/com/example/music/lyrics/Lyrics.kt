@@ -3,6 +3,31 @@ package com.example.music.lyrics
 /** 一行歌词。timeMs 为 null 表示这是没有时间轴的纯文本歌词。 */
 data class LyricLine(val timeMs: Long?, val text: String)
 
+/**
+ * 歌词偏移：正数让歌词提前出现，负数让歌词延后出现。
+ * 默认/归零基准整体提前 0.5 秒（不是原始 0）；点「快进/减慢」都从这条基准上累计。
+ */
+const val LYRIC_OFFSET_DEFAULT_MS = 500
+const val LYRIC_OFFSET_STEP_MS = 500
+const val LYRIC_OFFSET_MAX_MS = 5_000
+
+/** 每次点「快进/减慢」时在当前绝对偏移上累加一步，并限制在 ±5 秒内。 */
+fun adjustLyricOffset(currentMs: Int, deltaMs: Int): Int {
+    val current = currentMs.coerceIn(-LYRIC_OFFSET_MAX_MS, LYRIC_OFFSET_MAX_MS)
+    return (current + deltaMs).coerceIn(-LYRIC_OFFSET_MAX_MS, LYRIC_OFFSET_MAX_MS)
+}
+
+/**
+ * 把播放位置换算成歌词时间轴上的位置。
+ * offsetMs > 0 时往前看（下一句更早高亮）；offsetMs < 0 时往回看（歌词晚一点才出来）。
+ * 允许为负：歌曲开头的 0ms 歌词在延后模式下也要等真正到点才高亮。
+ */
+fun lyricPositionForDisplay(positionMs: Long, offsetMs: Int): Long = positionMs + offsetMs
+
+/** 点了某一行歌词要 seek 到哪里：抵消偏移，保证点完后高亮的仍是点的那一行。 */
+fun lyricSeekForLine(lineTimeMs: Long, offsetMs: Int): Long =
+    (lineTimeMs - offsetMs).coerceAtLeast(0L)
+
 data class Lyrics(
     val lines: List<LyricLine>,
     /** 是否有时间轴。没有时间轴时只显示文字，不自动滚动。 */

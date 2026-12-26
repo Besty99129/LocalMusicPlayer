@@ -106,8 +106,12 @@ import com.example.music.R
 import com.example.music.core.model.PlaybackState
 import com.example.music.core.model.Song
 import com.example.music.core.util.formatDuration
+import com.example.music.lyrics.LYRIC_OFFSET_DEFAULT_MS
+import com.example.music.lyrics.LYRIC_OFFSET_MAX_MS
 import com.example.music.lyrics.LyricLine
 import com.example.music.lyrics.Lyrics
+import com.example.music.lyrics.lyricPositionForDisplay
+import com.example.music.lyrics.lyricSeekForLine
 import com.example.music.ui.components.ArtworkImage
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -135,6 +139,7 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * 全屏播放页。切换使用 Material 的淡入 + 轻微上移，不再有 iOS 的下拉关闭手柄。
@@ -710,6 +715,7 @@ private fun LyricsPage(
 ) {
     // 歌词页的进度条做成一枚悬浮的深色毛玻璃卡片：模糊它背后的歌词
     val hazeState = remember { HazeState() }
+    val lyricOffsetMs by viewModel.lyricOffsetMs.collectAsStateWithLifecycle()
 
     Box(Modifier.fillMaxSize()) {
         Box(
@@ -730,6 +736,7 @@ private fun LyricsPage(
                 is LyricsUiState.Ready -> SyncedLyrics(
                     lyrics = lyricsState.lyrics,
                     positionMs = state.positionMs,
+                    lyricOffsetMs = lyricOffsetMs,
                     onSeek = viewModel::seekTo,
                     bottomInset = LyricsBottomBarHeight,
                 )
@@ -742,6 +749,10 @@ private fun LyricsPage(
             durationMs = state.durationMs,
             onSeek = viewModel::seekTo,
             hazeState = hazeState,
+            lyricOffsetMs = lyricOffsetMs,
+            onSlowDownLyrics = viewModel::slowDownLyrics,
+            onSpeedUpLyrics = viewModel::speedUpLyrics,
+            onResetLyricOffset = viewModel::resetLyricOffset,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -750,7 +761,7 @@ private fun LyricsPage(
 }
 
 /** 歌词列表要给底部浮层让出的高度 */
-private val LyricsBottomBarHeight = 96.dp
+private val LyricsBottomBarHeight = 148.dp
 
 /** 深色毛玻璃：背景是黑色 + 一层很淡的白色着色，模糊半径和主题玻璃一致 */
 @Composable
@@ -772,6 +783,10 @@ private fun MiniProgressCard(
     durationMs: Long,
     onSeek: (Long) -> Unit,
     hazeState: HazeState,
+    lyricOffsetMs: Int,
+    onSlowDownLyrics: () -> Unit,
+    onSpeedUpLyrics: () -> Unit,
+    onResetLyricOffset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -851,6 +866,121 @@ private fun MiniProgressCard(
                 color = AppTheme.colors.secondaryLabel,
             )
         }
+        Spacer(Modifier.height(10.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(trackColor.copy(alpha = 0.55f)),
+        )
+        Spacer(Modifier.height(8.dp))
+        LyricOffsetControls(
+            offsetMs = lyricOffsetMs,
+            onSlowDown = onSlowDownLyrics,
+            onSpeedUp = onSpeedUpLyrics,
+            onReset = onResetLyricOffset,
+        )
+    }
+}
+
+/**
+ * 歌词校准：每次慢/快 0.5 秒，累计偏移显示在中间；点中间归零。
+ * 偏移是全局设置，所以切歌后仍然生效。
+ */
+@Composable
+private fun LyricOffsetControls(
+    offsetMs: Int,
+    onSlowDown: () -> Unit,
+    onSpeedUp: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    val seconds = String.format(Locale.US, "%.1f", abs(offsetMs) / 1000.0)
+    val isZeroPoint = offsetMs == LYRIC_OFFSET_DEFAULT_MS
+    val status = when {
+        isZeroPoint -> stringResource(R.string.lyrics_offset_default_early, seconds)
+        offsetMs > 0 -> stringResource(R.string.lyrics_offset_early, seconds)
+        offsetMs < 0 -> stringResource(R.string.lyrics_offset_late, seconds)
+        else -> stringResource(R.string.lyrics_offset_zero)
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        LyricOffsetButton(
+            text = stringResource(R.string.lyrics_offset_slower),
+            enabled = offsetMs > -LYRIC_OFFSET_MAX_MS,
+            onClick = onSlowDown,
+            modifier = Modifier.weight(1f),
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .weight(1.25f)
+                .height(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .then(if (!isZeroPoint) Modifier.clickable(onClick = onReset) else Modifier)
+                .padding(horizontal = 2.dp),
+        ) {
+            Text(
+                text = status,
+                style = AppTheme.typography.footnote,
+                color = if (isZeroPoint) colors.secondaryLabel else colors.accent,
+                fontWeight = if (isZeroPoint) FontWeight.Normal else FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            if (!isZeroPoint) {
+                Text(
+                    text = stringResource(R.string.lyrics_offset_reset_hint),
+                    style = AppTheme.typography.tabLabel,
+                    color = colors.secondaryLabel,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        LyricOffsetButton(
+            text = stringResource(R.string.lyrics_offset_faster),
+            enabled = offsetMs < LYRIC_OFFSET_MAX_MS,
+            onClick = onSpeedUp,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun LyricOffsetButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    val shape = RoundedCornerShape(50)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(36.dp)
+            .clip(shape)
+            .background(
+                if (colors.isDark) Color.White.copy(alpha = if (enabled) 0.10f else 0.04f)
+                else colors.label.copy(alpha = if (enabled) 0.06f else 0.03f),
+            )
+            .border(0.5.dp, colors.label.copy(alpha = if (enabled) 0.12f else 0.05f), shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 4.dp),
+    ) {
+        Text(
+            text = text,
+            style = AppTheme.typography.footnote,
+            color = colors.label.copy(alpha = if (enabled) 0.92f else 0.3f),
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -861,13 +991,16 @@ private const val LyricResumeDelayMs = 4_000L
 private fun SyncedLyrics(
     lyrics: Lyrics,
     positionMs: Long,
+    lyricOffsetMs: Int,
     onSeek: (Long) -> Unit,
     bottomInset: Dp,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val currentTime = lyrics.currentTimestamp(positionMs)
-    val currentIndex = lyrics.indexAt(positionMs)
+    // 高亮、滚动和「当前句」都用校准后的位置；LRC 原始时间戳不改，换偏移立刻重算。
+    val displayPositionMs = lyricPositionForDisplay(positionMs, lyricOffsetMs)
+    val currentTime = lyrics.currentTimestamp(displayPositionMs)
+    val currentIndex = lyrics.indexAt(displayPositionMs)
     // 手动滑歌词时暂停跟随，松手后再缓 4 秒回到当前行
     var autoScroll by remember { mutableStateOf(true) }
     var resumeJob by remember { mutableStateOf<Job?>(null) }
@@ -913,7 +1046,7 @@ private fun SyncedLyrics(
                     isCurrent = line.timeMs != null && line.timeMs == currentTime,
                     distance = if (currentIndex >= 0) abs(index - currentIndex) else 0,
                     clickable = line.timeMs != null,
-                    onClick = { line.timeMs?.let(onSeek) },
+                    onClick = { line.timeMs?.let { onSeek(lyricSeekForLine(it, lyricOffsetMs)) } },
                 )
             }
         }
